@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,14 +14,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -34,32 +36,34 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
 
-// --- ЭЛЕГАНТНАЯ DREAMY / AERO / GLASS ПАЛИТРА ---
-private object AeroPalette {
-    val LightTop = Color(0xFFEAF6FF)
-    val LightMid = Color(0xFFEDFDF9)
-    val LightBottom = Color(0xFFF9FCFF)
+// --- LIQUID GLASS / DREAMY / AERO ПАЛИТРА ---
+private object LiquidGlassPalette {
+    val LightTop = Color(0xFFE6F5FF)
+    val LightMid = Color(0xFFEAFDF8)
+    val LightBottom = Color(0xFFF8FCFF)
 
-    val DarkTop = Color(0xFF0A1622)
-    val DarkMid = Color(0xFF0E2233)
-    val DarkBottom = Color(0xFF09131D)
+    val DarkTop = Color(0xFF07131F)
+    val DarkMid = Color(0xFF0C2032)
+    val DarkBottom = Color(0xFF071019)
 
-    val GlassLight = Color(0xD9FFFFFF)
-    val GlassLightSubtle = Color(0xA6FFFFFF)
-    val BorderLight = Color(0xB8FFFFFF)
+    val GlassLight = Color(0xCCFFFFFF)
+    val GlassLightSubtle = Color(0x9EFFFFFF)
+    val BorderLightTop = Color(0xE6FFFFFF)
+    val BorderLightBottom = Color(0x66B8ECFF)
 
-    val GlassDark = Color(0xB3132638)
-    val GlassDarkSubtle = Color(0x80102030)
-    val BorderDark = Color(0x388BE9FF)
+    val GlassDark = Color(0xA612273B)
+    val GlassDarkSubtle = Color(0x7A0E1E2E)
+    val BorderDarkTop = Color(0x668CEBFF)
+    val BorderDarkBottom = Color(0x223688B8)
 
-    val AccentBlue = Color(0xFF1677FF)
-    val AccentBlueDark = Color(0xFF3B9EFF)
-    val AccentMint = Color(0xFF0EA58E)
+    val DreamySky = Color(0xFF2898FF)
+    val DreamyMint = Color(0xFF14C9A4)
+    val DreamyPeriwinkle = Color(0xFF6A8CFF)
 
-    val TextLightPrimary = Color(0xFF0F2438)
-    val TextLightSecondary = Color(0xFF557086)
-    val TextDarkPrimary = Color(0xFFEBF6FF)
-    val TextDarkSecondary = Color(0xFF93B3C9)
+    val TextLightPrimary = Color(0xFF0D2236)
+    val TextLightSecondary = Color(0xFF4D6B82)
+    val TextDarkPrimary = Color(0xFFF0F8FF)
+    val TextDarkSecondary = Color(0xFF9EC0D8)
 }
 
 // --- МОДЕЛИ ДАННЫХ ---
@@ -148,7 +152,7 @@ class LucidStorageManager(context: Context) {
     }
 }
 
-// --- РАСШИРЕННАЯ ОФЛАЙН-БАЗА ЗНАНИЙ И ЛОГИКА ---
+// --- РАСШИРЕННАЯ ОФЛАЙН-БАЗА ЗНАНИЙ LUCIDLIVE AI ---
 object LucidLiveOfflineAI {
 
     data class CountryInfo(
@@ -156,6 +160,13 @@ object LucidLiveOfflineAI {
         val capital: String,
         val continent: String,
         val majorCities: List<String>,
+        val aliases: List<String>
+    )
+
+    data class PersonInfo(
+        val name: String,
+        val role: String,
+        val summary: String,
         val aliases: List<String>
     )
 
@@ -186,7 +197,7 @@ object LucidLiveOfflineAI {
         CountryInfo("Швеция", "Стокгольм", "Европа", listOf("Стокгольм", "Гётеборг", "Мальмё", "Уппсала"), listOf("швеция", "стокгольм", "гётеборг")),
         CountryInfo("Норвегия", "Осло", "Европа", listOf("Осло", "Берген", "Тронхейм", "Ставангер"), listOf("норвегия", "осло", "берген")),
         CountryInfo("Финляндия", "Хельсинки", "Европа", listOf("Хельсинки", "Эспоо", "Тампере", "Турку"), listOf("финляндия", "хельсинки", "тампере")),
-        CountryInfo("Польша / Австрия", "Вена", "Европа", listOf("Вена", "Грац", "Линц", "Зальцбург", "Инсбрук"), listOf("австрия", "вена", "зальцбург", "грац")),
+        CountryInfo("Австрия", "Вена", "Европа", listOf("Вена", "Грац", "Линц", "Зальцбург", "Инсбрук"), listOf("австрия", "вена", "зальцбург", "грац")),
         CountryInfo("Греция", "Афины", "Европа", listOf("Афины", "Салоники", "Патры", "Ираклион"), listOf("греция", "афины", "салоники")),
         CountryInfo("Португалия", "Лиссабон", "Европа", listOf("Лиссабон", "Порту", "Брага", "Коимбра"), listOf("португалия", "лиссабон", "порту")),
         CountryInfo("Египет", "Каир", "Африка", listOf("Каир", "Александрия", "Гиза", "Луксор", "Шарм-эш-Шейх"), listOf("египет", "каир", "александрия", "луксор")),
@@ -200,67 +211,124 @@ object LucidLiveOfflineAI {
         CountryInfo("Аргентина", "Буэнос-Айрес", "Южная Америка", listOf("Буэнос-Айрес", "Кордова", "Росарио", "Мендоса"), listOf("аргентина", "буэнос-айрес", "кордова")),
         CountryInfo("Мексика", "Мехико", "Северная Америка", listOf("Мехико", "Гвадалахара", "Монтеррей", "Пуэбла"), listOf("мексика", "мехико", "гвадалахара", "монтеррей")),
         CountryInfo("ЮАР", "Претория", "Африка", listOf("Претория", "Йоханнесбург", "Кейптаун", "Дурбан"), listOf("юар", "южная африка", "кейптаун", "йоханнесбург", "претория"))
-    ).map {
-        if (it.country == "Польша / Австрия") it.copy(country = "Австрия") else it
-    }
-
-    private val quickFacts = mapOf(
-        "земля" to "Земля — третья планета от Солнца, единственный известный мир с жидкой водой на поверхности и жизнью.",
-        "марс" to "Марс — четвёртая планета от Солнца, известная красноватым оттенком из-за оксида железа в грунте.",
-        "юпитер" to "Юпитер — крупнейшая планета Солнечной системы, газовый гигант с Большим красным пятном.",
-        "солнце" to "Солнце — жёлтый карлик в центре Солнечной системы, источник света и тепла для Земли.",
-        "луна" to "Луна — единственный естественный спутник Земли, вызывающий морские приливы и отливы.",
-        "вода" to "Химическая формула воды — H2O. Она замерзает при 0°C и кипит при 100°C при нормальном давлении.",
-        "золото" to "Золото (Au, атомный номер 79) — тяжёлый металл жёлтого цвета, устойчивый к коррозии.",
-        "серебро" to "Серебро (Ag, атомный номер 47) — металл с самой высокой электропроводностью и теплопроводностью среди металлов.",
-        "кислород" to "Кислород (O, атомный номер 8) — газ, составляющий около 21% атмосферы Земли и необходимый для дыхания.",
-        "свет" to "Скорость света в вакууме составляет примерно 299 792 км/с.",
-        "звук" to "Скорость звука в воздухе при комнатной температуре составляет около 343 м/с."
     )
+
+    private val famousPeople = listOf(
+        PersonInfo("Альберт Эйнштейн", "Физик-теоретик", "Создатель теорий относительности (СТО и ОТО) и автор знаменитого уравнения E = mc². Лауреат Нобелевской премии по физике за объяснение фотоэффекта.", listOf("эйнштейн", "альберт эйнштейн")),
+        PersonInfo("Исаак Ньютон", "Физик и математик", "Сформулировал закон всемирного тяготения и три закона механики, заложил основы классической физики и математического анализа.", listOf("ньютон", "исаак ньютон")),
+        PersonInfo("Никола Тесла", "Изобретатель и инженер", "Внёс ключевой вклад в развитие систем переменного тока, многофазных машин и радиотехники.", listOf("тесла", "никола тесла")),
+        PersonInfo("Мария Кюри", "Физик и химик", "Первооткрыватель полония и радия, первая женщина — лауреат Нобелевской премии и единственный человек с Нобелевскими премиями в двух разных науках.", listOf("кюри", "мария кюри", "склодовская")),
+        PersonInfo("Леонардо да Винчи", "Художник, учёный и изобретатель эпохи Возрождения", "Автор «Моны Лизы» и «Тайной вечери», оставил сотни чертежей и заметок по анатомии, оптике и инженерии.", listOf("да винчи", "леонардо да винчи", "леонардо")),
+        PersonInfo("Уильям Шекспир", "Драматург и поэт", "Английский классик театра, автор пьес «Гамлет», «Ромео и Джульетта», «Макбет» и «Отелло».", listOf("шекспир", "уильям шекспир")),
+        PersonInfo("Алан Тьюринг", "Математик и криптограф", "Один из основоположников информатики и искусственного интеллекта, предложил тест Тьюринга.", listOf("тьюринг", "алан тьюринг")),
+        PersonInfo("Ада Лавлейс", "Математик", "Считается первым программистом в истории за написание алгоритма для аналитической машины Чарльза Бэббиджа.", listOf("лавлейс", "ада лавлейс")),
+        PersonInfo("Стив Джобс", "Предприниматель и визионер", "Сооснователь Apple, сыграл ключевую роль в популяризации персональных компьютеров, смартфонов и цифрового контента.", listOf("джобс", "стив джобс")),
+        PersonInfo("Билл Гейтс", "Предприниматель и филантроп", "Сооснователь Microsoft, один из людей, сформировавших индустрию массового программного обеспечения для ПК.", listOf("гейтс", "билл гейтс")),
+        PersonInfo("Илон Маск", "Предприниматель и инженер", "Руководитель SpaceX и Tesla, известен развитием многоразовых ракет, электромобилей и нейротехнологий.", listOf("маск", "илон маск")),
+        PersonInfo("Чарльз Дарвин", "Натуралист", "Автор теории естественного отбора и эволюции видов, изложенной в книге «Происхождение видов» (1859).", listOf("дарвин", "чарльз дарвин")),
+        PersonInfo("Галилео Галилей", "Астроном, физик и механик", "Одним из первых направил телескоп в небо, открыл четыре крупных спутника Юпитера и поддержал гелиоцентрическую систему мира.", listOf("галилей", "галилео галилей")),
+        PersonInfo("Михаил Ломоносов", "Учёный-энциклопедист", "Внёс вклад в химию, физику, астрономию, геологию, литературу и развитие науки и образования.", listOf("ломоносов", "михаил ломоносов")),
+        PersonInfo("Фёдор Достоевский", "Писатель и мыслитель", "Классик мировой литературы, автор романов «Преступление и наказание», «Идиот» и «Братья Карамазовы».", listOf("достоевский", "фёдор достоевский", "федор достоевский")),
+        PersonInfo("Лев Толстой", "Писатель и мыслитель", "Автор романов-эпопей «Война и мир» и «Анна Каренина».", listOf("толстой", "лев толстой")),
+        PersonInfo("Низами Гянджеви", "Поэт и мыслитель", "Классик персидской поэзии, родом из Гянджи; автор поэмы «Лейли и Меджнун» и цикла «Хамсе».", listOf("низами", "низами гянджеви")),
+        PersonInfo("Вольфганг Амадей Моцарт", "Композитор", "Один из самых влиятельных композиторов классической музыки, автор опер «Дон Жуан», «Волшебная флейта» и симфоний.", listOf("моцарт", "вольганг моцарт", "амадей моцарт")),
+        PersonInfo("Людвиг ван Бетховен", "Композитор и пианист", "Связующее звено между классицизмом и романтизмом в музыке, автор девяти симфоний и «Лунной сонаты».", listOf("бетховен", "людвиг ван бетховен")),
+        PersonInfo("Фрида Кало", "Художница", "Мексиканская художница, прославившаяся яркими автопортретами с элементами символизма и народной культуры.", listOf("фрида кало", "фрида"))
+    )
+
+    private val encyclopediaFacts = listOf(
+        FactEntry(listOf("земля", "планета земля"), "Земля — третья планета от Солнца, единственный известный мир с жидкой водой на поверхности и жизнью. Один оборот вокруг Солнца занимает около 365.25 суток."),
+        FactEntry(listOf("марс"), "Марс — четвёртая планета от Солнца. Красноватый оттенок поверхности связан с оксидом железа, а год там длится около 687 земных суток."),
+        FactEntry(listOf("юпитер"), "Юпитер — крупнейшая планета Солнечной системы, газовый гигант с массой более чем в 2.5 раза больше массы всех остальных планет вместе взятых."),
+        FactEntry(listOf("сатурн"), "Сатурн известен своей яркой системой колец, состоящей в основном из частиц водяного льда, камня и космической пыли."),
+        FactEntry(listOf("нептун"), "Нептун — самая дальняя от Солнца крупная планета Солнечной системы, где дуют сверхзвуковые ветры."),
+        FactEntry(listOf("солнце"), "Солнце — звезда типа жёлтый карлик в центре Солнечной системы. Свет от него доходит до Земли примерно за 8 минут 20 секунд."),
+        FactEntry(listOf("луна"), "Луна — единственный естественный спутник Земли; её гравитация вызывает морские приливы и стабилизирует наклон земной оси."),
+        FactEntry(listOf("чёрная дыра", "черная дыра", "черные дыры", "чёрные дыры"), "Чёрная дыра — область пространства-времени с настолько сильным притяжением, что её не может покинуть даже свет, пересекая горизонт событий."),
+        FactEntry(listOf("вода", "h2o", "h₂o"), "Молекула воды состоит из двух атомов водорода и одного атома кислорода (H₂O). Вода имеет высокую теплоёмкость и при замерзании расширяется."),
+        FactEntry(listOf("кислород"), "Кислород (O, №8) составляет около 21% земной атмосферы по объёму и играет ключевую роль в дыхании и процессах горения."),
+        FactEntry(listOf("золото"), "Золото (Au, №79) — плотный ковкий металл, который почти не окисляется на воздухе и не тускнеет со временем."),
+        FactEntry(listOf("серебро"), "Серебро (Ag, №47) обладает самой высокой электропроводностью и теплопроводностью среди всех чистых металлов."),
+        FactEntry(listOf("свет", "скорость света"), "В вакууме свет распространяется со скоростью около 299 792 км/с — это предельная скорость передачи сигналов в теории относительности."),
+        FactEntry(listOf("звук", "скорость звука"), "В сухом воздухе при ~20°C звук распространяется со скоростью около 343 м/с, а в воде — примерно в 4 раза быстрее."),
+        FactEntry(listOf("днк"), "ДНК (дезоксирибонуклеиновая кислота) хранит генетическую инструкцию развития и работы всех известных живых организмов."),
+        FactEntry(listOf("океан", "тихий океан"), "Самый большой океан на Земле — Тихий; он занимает почти треть поверхности всей планеты и глубже остальных (Марианский жёлоб — около 11 км).")
+    )
+
+    private val modernJokesAndAnecdotes = listOf(
+        "Современный анекдот: открыл редактор кода в 23:55 с мыслью «просто поправлю одну мелочь», а в 02:10 уже переписываешь половину проекта и споришь с самим собой.",
+        "Шутка: ИИ спрашивает пользователя: «Ты правда хочешь, чтобы я объяснил это проще?» Пользователь отвечает: «Да». ИИ: «Короче: нажми кнопку, и оно заработает. Наверное».",
+        "Анекдот: приходит разработчик в магазин и говорит: «Мне килограмм яблок». Продавец: «А если будут помидоры — возьмёшь десять?» Разработчик: «Взял десять помидоров, яблок не было».",
+        "Шутка: батарея телефона на 100% держится до обеда, а с 15% до 1% умеет телепортироваться за три минуты до выхода из дома.",
+        "Современный анекдот: «Почему у тебя в папке с проектом файл называется `final_v2_new_REAL_last.kt`?» — «Потому что `final_v2_new_REAL.kt` оказался не последним».",
+        "Шутка: мой офлайн-мозг работает без интернета, зато иногда требует перезагрузки после трёх часов подряд."
+    )
+
+    private val randomTrivia = listOf(
+        "Осьминоги имеют три сердца и голубую кровь на основе меди (гемоцианин), а не железа.",
+        "Венера вращается вокруг своей оси в сторону, противоположную большинству планет, причём один оборот вокруг оси у неё длится дольше, чем оборот вокруг Солнца.",
+        "Мёд при правильном хранении в герметичной таре может оставаться пригодным в пищу тысячи лет благодаря низкой влажности и кислой среде.",
+        "У большинства жирафов в шее ровно семь шейных позвонков — столько же, сколько и у человека, просто каждый позвонок сильно вытянут.",
+        "Молния нагревает воздух вдоль своего канала до температур порядка 20 000–30 000 °C — это горячее поверхности Солнца.",
+        "Бананы с точки зрения ботаники являются ягодами, а вот клубника — нет."
+    )
+
+    data class FactEntry(val keywords: List<String>, val text: String)
 
     fun generateReply(input: String, botName: String): String {
         val raw = input.trim()
         val text = raw.lowercase(Locale.getDefault())
 
-        // 1. Математические вычисления (поддержка скобок, +, -, *, /, %, ^)
-        val mathResult = evaluateMath(text)
-        if (mathResult != null) {
-            return mathResult
+        // 1. Математические примеры и выражения
+        evaluateMath(text)?.let { return it }
+
+        // 2. Явный запрос анекдота или шутки
+        if (listOf("шутк", "анекдот", "рассмеши", "прикол").any { text.contains(it) }) {
+            return modernJokesAndAnecdotes.random()
         }
 
-        // 2. Поиск по странам, столицам и городам
-        val matchedCountry = findCountryMatch(text)
-        if (matchedCountry != null) {
+        // 3. Явный запрос случайного факта
+        if (listOf("случайный факт", "дай факт", "интересный факт", "факт дня", "скажи факт").any { text.contains(it) }) {
+            return "Факт: ${randomTrivia.random()}"
+        }
+
+        // 4. Поиск известных людей (по имени/фамилии или по запросу «кто такой...»)
+        findPersonMatch(text)?.let { person ->
+            return "${person.name} — ${person.role}. ${person.summary}"
+        }
+
+        // 5. Поиск стран, столиц и городов
+        findCountryMatch(text)?.let { country ->
             val isCapitalQuestion = text.contains("столиц")
             val isCitiesQuestion = text.contains("город") || text.contains("города")
             return when {
-                isCapitalQuestion -> "Столица страны ${matchedCountry.country} — ${matchedCountry.capital} (${matchedCountry.continent})."
-                isCitiesQuestion -> "Крупные города (${matchedCountry.country}): ${matchedCountry.majorCities.joinToString(", ")}. Столица — ${matchedCountry.capital}."
-                else -> "${matchedCountry.country} (${matchedCountry.continent}): столица — ${matchedCountry.capital}. Крупные города: ${matchedCountry.majorCities.joinToString(", ")}."
+                isCapitalQuestion -> "Столица страны ${country.country} — ${country.capital} (${country.continent})."
+                isCitiesQuestion -> "Крупные города (${country.country}): ${country.majorCities.joinToString(", ")}. Столица — ${country.capital}."
+                else -> "${country.country} (${country.continent}): столица — ${country.capital}. Крупные города: ${country.majorCities.joinToString(", ")}."
             }
         }
 
-        // 3. Базовые факты о природе, космосе и веществах
-        for ((key, fact) in quickFacts) {
-            if (Regex("""\b${Regex.escape(key)}\w*\b""").containsMatchIn(text)) {
-                return fact
+        // 6. Поиск фактов из энциклопедии по ключевым словам
+        for (entry in encyclopediaFacts) {
+            if (entry.keywords.any { kw -> containsWordOrPrefix(text, kw) }) {
+                return entry.text
             }
         }
 
-        // 4. Диалог, время, дата, утилиты
+        // 7. Диалог, дата, время и помощь
         return when {
             listOf("привет", "здравствуй", "хай", "ку", "добрый день", "доброе утро", "добрый вечер").any { text.contains(it) } ->
-                "Привет. Я $botName. Могу подсказать столицы и крупные города стран, посчитать примеры, назвать время и дату или ответить на простые вопросы."
+                "Привет. Я $botName. Могу рассказать про известных людей, страны и города, дать научный или случайный факт, посчитать пример, назвать время и дату или рассказать анекдот."
 
             listOf("как дела", "как ты", "что нового").any { text.contains(it) } ->
-                "Работаю стабильно и полностью локально. Спрашивай про города, страны, расчёты или факты."
+                "Работаю локально и бодро. Спроси про известного человека, страну, планету, попроси анекдот или пример."
 
             listOf("кто ты", "как тебя зовут", "твое имя", "твоё имя").any { text.contains(it) } ->
-                "Я $botName — локальный офлайн-ассистент. Моё имя можно поменять в настройках."
+                "Я $botName — офлайн-ассистент с локальной базой знаний. Имя можно изменить в настройках."
 
             listOf("время", "который час", "сколько времени").any { text.contains(it) } -> {
                 val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-                "Текущее время: $time."
+                "Сейчас $time."
             }
 
             listOf("дата", "какое число", "день недели", "сегодня").any { text.contains(it) } -> {
@@ -268,27 +336,38 @@ object LucidLiveOfflineAI {
                 "Сегодня: $date."
             }
 
-            listOf("шутк", "анекдот", "рассмеши").any { text.contains(it) } -> listOf(
-                "Код работает с первого раза только тогда, когда ты забыл подключить его к экрану.",
-                "Самый надёжный способ не сломать продакшн — не трогать то, что уже работает.",
-                "Иногда лучший рефакторинг — это удалить лишние 300 строк."
-            ).random()
-
             listOf("помощь", "что ты умеешь", "функции", "команды").any { text.contains(it) } ->
-                "Что я умею:\n• Называть столицы и крупные города стран (например: «города Японии», «столица Бразилии»)\n• Считать выражения (например: «(120 + 45) / 5», «2 ^ 8»)\n• Подсказывать время и дату\n• Отвечать на базовые вопросы о планетах, элементах и физике"
+                "Что я умею:\n• Рассказывать об известных людях (например: «кто такой Никола Тесла», «Фрида Кало»)\n• Называть столицы и города стран (например: «города Японии»)\n• Объяснять базовые понятия и давать факты (например: «что такое ДНК», «случайный факт»)\n• Считать выражения (например: «(120 + 45) / 5», «2 ^ 10»)\n• Рассказывать шутки и анекдоты («анекдот»)"
 
             listOf("спасибо", "благодарю", "спс").any { text.contains(it) } ->
-                "Пожалуйста. Если нужно что-то ещё — пиши."
+                "Всегда рад помочь. Задавай следующий вопрос."
 
             listOf("пока", "до свидания", "спокойной ночи").any { text.contains(it) } ->
-                "До связи. История чата сохранена."
+                "До встречи. Все переписки сохранены."
+
+            text.startsWith("кто такой") || text.startsWith("кто такая") ->
+                "В моей локальной базе пока нет биографии этого человека. Попробуй спросить про Эйнштейна, Теслу, Тьюринга, да Винчи, Шекспира, Низами, Маска или других известных людей из моей памяти."
 
             text.endsWith("?") ->
-                "Прямого ответа на этот вопрос у меня в локальной базе пока нет. Попробуй спросить про страну или город, задать пример или написать «помощь»."
+                "Прямого ответа на этот вопрос у меня в офлайн-базе пока нет. Попробуй спросить про известного человека, страну, город, планету, задать пример или написать «помощь»."
 
             else ->
-                "Принято. Уточни вопрос, попроси посчитать пример или назови страну или город."
+                "Понял тебя. Уточни вопрос, назови имя известного человека, страну или город, попроси факт, анекдот или пример."
         }
+    }
+
+    private fun containsWordOrPrefix(text: String, keyword: String): Boolean {
+        val pattern = """(?:^|[^а-яёa-z0-9])${Regex.escape(keyword)}[а-яёa-z]*"""
+        return Regex(pattern).containsMatchIn(text)
+    }
+
+    private fun findPersonMatch(text: String): PersonInfo? {
+        for (person in famousPeople) {
+            if (person.aliases.any { alias -> text.contains(alias) }) {
+                return person
+            }
+        }
+        return null
     }
 
     private fun findCountryMatch(text: String): CountryInfo? {
@@ -446,25 +525,25 @@ class MainActivity : ComponentActivity() {
 
             val colorScheme = if (isDarkTheme) {
                 darkColorScheme(
-                    primary = AeroPalette.AccentBlueDark,
+                    primary = LiquidGlassPalette.DreamySky,
                     onPrimary = Color.White,
-                    secondaryContainer = AeroPalette.GlassDark,
-                    onSecondaryContainer = AeroPalette.TextDarkPrimary,
-                    background = AeroPalette.DarkTop,
-                    surface = AeroPalette.GlassDark,
-                    onSurface = AeroPalette.TextDarkPrimary,
-                    onSurfaceVariant = AeroPalette.TextDarkSecondary
+                    secondaryContainer = LiquidGlassPalette.GlassDark,
+                    onSecondaryContainer = LiquidGlassPalette.TextDarkPrimary,
+                    background = LiquidGlassPalette.DarkTop,
+                    surface = LiquidGlassPalette.GlassDark,
+                    onSurface = LiquidGlassPalette.TextDarkPrimary,
+                    onSurfaceVariant = LiquidGlassPalette.TextDarkSecondary
                 )
             } else {
                 lightColorScheme(
-                    primary = AeroPalette.AccentBlue,
+                    primary = LiquidGlassPalette.DreamySky,
                     onPrimary = Color.White,
-                    secondaryContainer = AeroPalette.GlassLight,
-                    onSecondaryContainer = AeroPalette.TextLightPrimary,
-                    background = AeroPalette.LightTop,
-                    surface = AeroPalette.GlassLight,
-                    onSurface = AeroPalette.TextLightPrimary,
-                    onSurfaceVariant = AeroPalette.TextLightSecondary
+                    secondaryContainer = LiquidGlassPalette.GlassLight,
+                    onSecondaryContainer = LiquidGlassPalette.TextLightPrimary,
+                    background = LiquidGlassPalette.LightTop,
+                    surface = LiquidGlassPalette.GlassLight,
+                    onSurface = LiquidGlassPalette.TextLightPrimary,
+                    onSurfaceVariant = LiquidGlassPalette.TextLightSecondary
                 )
             }
 
@@ -487,20 +566,24 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// --- DREAMY / AERO ФОН ---
+// --- LIQUID GLASS / DREAMY ФОН ---
 @Composable
-fun AeroDreamyBackdrop(
+fun LiquidGlassBackdrop(
     isDarkTheme: Boolean,
     content: @Composable BoxScope.() -> Unit
 ) {
     val gradient = if (isDarkTheme) {
-        Brush.verticalGradient(listOf(AeroPalette.DarkTop, AeroPalette.DarkMid, AeroPalette.DarkBottom))
+        Brush.verticalGradient(
+            listOf(LiquidGlassPalette.DarkTop, LiquidGlassPalette.DarkMid, LiquidGlassPalette.DarkBottom)
+        )
     } else {
-        Brush.verticalGradient(listOf(AeroPalette.LightTop, AeroPalette.LightMid, AeroPalette.LightBottom))
+        Brush.verticalGradient(
+            listOf(LiquidGlassPalette.LightTop, LiquidGlassPalette.LightMid, LiquidGlassPalette.LightBottom)
+        )
     }
 
-    val skyGlow = if (isDarkTheme) Color(0x2629B6F6) else Color(0x5280D8FF)
-    val mintGlow = if (isDarkTheme) Color(0x221DE9B6) else Color(0x4D80F5D2)
+    val topGlow = if (isDarkTheme) Color(0x2B2898FF) else Color(0x5973CEFF)
+    val bottomGlow = if (isDarkTheme) Color(0x2614C9A4) else Color(0x5275F2D6)
 
     Box(
         modifier = Modifier
@@ -510,38 +593,93 @@ fun AeroDreamyBackdrop(
         Box(
             modifier = Modifier
                 .size(260.dp)
-                .offset(x = (-50).dp, y = (-30).dp)
-                .background(Brush.radialGradient(listOf(skyGlow, Color.Transparent)), RoundedCornerShape(999.dp))
+                .offset(x = (-55).dp, y = (-35).dp)
+                .background(Brush.radialGradient(listOf(topGlow, Color.Transparent)), RoundedCornerShape(999.dp))
         )
         Box(
             modifier = Modifier
-                .size(300.dp)
+                .size(310.dp)
                 .align(Alignment.BottomEnd)
-                .offset(x = 70.dp, y = 60.dp)
-                .background(Brush.radialGradient(listOf(mintGlow, Color.Transparent)), RoundedCornerShape(999.dp))
+                .offset(x = 75.dp, y = 65.dp)
+                .background(Brush.radialGradient(listOf(bottomGlow, Color.Transparent)), RoundedCornerShape(999.dp))
         )
         content()
     }
 }
 
-// --- СТЕКЛЯННАЯ ПОВЕРХНОСТЬ ---
-fun Modifier.glassPanel(
+// --- ПЕРЕЛИВАЮЩИЙСЯ DREAMY ГРАДИЕНТ ---
+@Composable
+fun rememberDreamyAnimatedBrush(): Brush {
+    val transition = rememberInfiniteTransition(label = "dreamySend")
+    val shift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 420f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "dreamyShift"
+    )
+    return Brush.linearGradient(
+        colors = listOf(
+            LiquidGlassPalette.DreamySky,
+            LiquidGlassPalette.DreamyMint,
+            LiquidGlassPalette.DreamyPeriwinkle
+        ),
+        start = Offset(shift * 0.25f, shift * 0.15f),
+        end = Offset(180f + shift, 120f + shift * 0.6f)
+    )
+}
+
+// --- LIQUID GLASS ПОВЕРХНОСТЬ ---
+fun Modifier.liquidGlassSurface(
     shape: RoundedCornerShape,
     isDarkTheme: Boolean,
     subtle: Boolean = false
 ): Modifier {
     val fill = when {
-        isDarkTheme && subtle -> AeroPalette.GlassDarkSubtle
-        isDarkTheme -> AeroPalette.GlassDark
-        subtle -> AeroPalette.GlassLightSubtle
-        else -> AeroPalette.GlassLight
+        isDarkTheme && subtle -> LiquidGlassPalette.GlassDarkSubtle
+        isDarkTheme -> LiquidGlassPalette.GlassDark
+        subtle -> LiquidGlassPalette.GlassLightSubtle
+        else -> LiquidGlassPalette.GlassLight
     }
-    val border = if (isDarkTheme) AeroPalette.BorderDark else AeroPalette.BorderLight
+    val borderBrush = if (isDarkTheme) {
+        Brush.verticalGradient(
+            listOf(LiquidGlassPalette.BorderDarkTop, LiquidGlassPalette.BorderDarkBottom)
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(LiquidGlassPalette.BorderLightTop, LiquidGlassPalette.BorderLightBottom)
+        )
+    }
 
     return this
         .clip(shape)
         .background(fill)
-        .border(width = 1.dp, color = border, shape = shape)
+        .border(width = 1.dp, brush = borderBrush, shape = shape)
+}
+
+@Composable
+private fun glassTextFieldColors(isDarkTheme: Boolean): TextFieldColors {
+    val textColor = if (isDarkTheme) LiquidGlassPalette.TextDarkPrimary else LiquidGlassPalette.TextLightPrimary
+    val placeholderColor = if (isDarkTheme) LiquidGlassPalette.TextDarkSecondary else LiquidGlassPalette.TextLightSecondary
+    val borderColor = if (isDarkTheme) Color(0x558CEBFF) else Color(0x88FFFFFF)
+
+    return TextFieldDefaults.colors(
+        focusedTextColor = textColor,
+        unfocusedTextColor = textColor,
+        disabledTextColor = placeholderColor,
+        focusedPlaceholderColor = placeholderColor,
+        unfocusedPlaceholderColor = placeholderColor,
+        cursorColor = LiquidGlassPalette.DreamyMint,
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent,
+        disabledContainerColor = Color.Transparent,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+        focusedBorderColor = borderColor,
+        unfocusedBorderColor = borderColor
+    )
 }
 
 // --- ГЛАВНЫЙ ЭКРАН ---
@@ -556,6 +694,7 @@ fun LucidLiveMainScreen(
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val dreamyBrush = rememberDreamyAnimatedBrush()
 
     val sessions = remember {
         mutableStateListOf<ChatSession>().apply {
@@ -566,7 +705,7 @@ fun LucidLiveMainScreen(
                         title = "Новый чат",
                         messages = listOf(
                             ChatMessage(
-                                text = "Привет. Я $botName. Спроси про страны и города, вычисли пример или напиши «помощь».",
+                                text = "Привет. Я $botName. Спроси про известных людей, страны и города, факт, анекдот или пример.",
                                 isUser = false
                             )
                         )
@@ -586,6 +725,9 @@ fun LucidLiveMainScreen(
     val safeIndex = currentSessionIndex.coerceIn(0, (sessions.size - 1).coerceAtLeast(0))
     val currentSession = sessions.getOrNull(safeIndex)
     val listState = rememberLazyListState()
+
+    val contentColor = if (isDarkTheme) LiquidGlassPalette.TextDarkPrimary else LiquidGlassPalette.TextLightPrimary
+    val secondaryColor = if (isDarkTheme) LiquidGlassPalette.TextDarkSecondary else LiquidGlassPalette.TextLightSecondary
 
     LaunchedEffect(currentSession?.messages?.size, isTyping, safeIndex) {
         val count = currentSession?.messages?.size ?: 0
@@ -620,16 +762,18 @@ fun LucidLiveMainScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        scrimColor = Color(0x2E0B2239),
+        scrimColor = Color(0x36081A2B),
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = if (isDarkTheme) Color(0xEB0C2032) else Color(0xF0F5FBFF)
+                drawerContainerColor = if (isDarkTheme) Color(0xF00B1F30) else Color(0xF2F4FBFF),
+                drawerContentColor = contentColor
             ) {
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = "История чатов",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = contentColor,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 Spacer(Modifier.height(12.dp))
@@ -647,37 +791,45 @@ fun LucidLiveMainScreen(
                         storage.saveSessions(sessions)
                         scope.launch { drawerState.close() }
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text("Новый чат")
                 }
 
                 Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                HorizontalDivider(color = contentColor.copy(alpha = 0.12f))
 
                 LazyColumn(modifier = Modifier.weight(1f)) {
                     items(sessions.size) { index ->
                         val session = sessions[index]
+                        val selected = index == safeIndex
                         NavigationDrawerItem(
                             label = {
                                 Text(
                                     text = session.title,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodyMedium
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = contentColor
                                 )
                             },
-                            selected = index == safeIndex,
+                            selected = selected,
                             onClick = {
                                 currentSessionIndex = index
                                 scope.launch { drawerState.close() }
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = LiquidGlassPalette.DreamySky.copy(alpha = 0.22f),
+                                unselectedContainerColor = Color.Transparent,
+                                selectedTextColor = contentColor,
+                                unselectedTextColor = contentColor
+                            ),
                             badge = {
                                 if (sessions.size > 1) {
                                     IconButton(
@@ -691,9 +843,10 @@ fun LucidLiveMainScreen(
                                         modifier = Modifier.size(24.dp)
                                     ) {
                                         Icon(
-                                            Icons.Default.Delete,
+                                            Icons.Rounded.DeleteOutline,
                                             contentDescription = "Удалить",
-                                            modifier = Modifier.size(16.dp)
+                                            tint = secondaryColor,
+                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
                                 }
@@ -703,12 +856,23 @@ fun LucidLiveMainScreen(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                HorizontalDivider(color = contentColor.copy(alpha = 0.12f))
                 NavigationDrawerItem(
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    label = { Text("Настройки", style = MaterialTheme.typography.bodyMedium) },
+                    icon = {
+                        Icon(
+                            Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    label = { Text("Настройки", style = MaterialTheme.typography.bodyMedium, color = contentColor) },
                     selected = false,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedContainerColor = Color.Transparent,
+                        unselectedTextColor = contentColor
+                    ),
                     onClick = {
                         scope.launch { drawerState.close() }
                         showSettings = true
@@ -719,7 +883,7 @@ fun LucidLiveMainScreen(
             }
         }
     ) {
-        AeroDreamyBackdrop(isDarkTheme = isDarkTheme) {
+        LiquidGlassBackdrop(isDarkTheme = isDarkTheme) {
             Scaffold(
                 containerColor = Color.Transparent,
                 topBar = {
@@ -728,7 +892,7 @@ fun LucidLiveMainScreen(
                             .fillMaxWidth()
                             .statusBarsPadding()
                             .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .glassPanel(RoundedCornerShape(16.dp), isDarkTheme, subtle = false)
+                            .liquidGlassSurface(RoundedCornerShape(20.dp), isDarkTheme, subtle = false)
                     ) {
                         Row(
                             modifier = Modifier
@@ -737,22 +901,33 @@ fun LucidLiveMainScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "Меню", modifier = Modifier.size(22.dp))
+                                Icon(
+                                    Icons.Rounded.MenuOpen,
+                                    contentDescription = "Меню",
+                                    tint = contentColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = botName,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = contentColor
                                 )
                                 Text(
-                                    text = if (isTyping) "печатает..." else "офлайн база знаний",
+                                    text = if (isTyping) "typing..." else "offline mode",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = secondaryColor
                                 )
                             }
                             IconButton(onClick = { showSettings = true }) {
-                                Icon(Icons.Default.Settings, contentDescription = "Настройки", modifier = Modifier.size(22.dp))
+                                Icon(
+                                    Icons.Rounded.Tune,
+                                    contentDescription = "Настройки",
+                                    tint = contentColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
                     }
@@ -779,13 +954,13 @@ fun LucidLiveMainScreen(
                         }
                     }
 
-                    // Тонкая нижняя панель с квадратной кнопкой отправки без градиента
+                    // Тонкая закруглённая Liquid Glass панель ввода
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .glassPanel(RoundedCornerShape(14.dp), isDarkTheme, subtle = false)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .liquidGlassSurface(RoundedCornerShape(999.dp), isDarkTheme, subtle = false)
+                            .padding(start = 12.dp, end = 5.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextField(
@@ -793,31 +968,30 @@ fun LucidLiveMainScreen(
                             onValueChange = { inputText = it },
                             placeholder = {
                                 Text(
-                                    "Сообщение...",
+                                    "Напиши вопрос...",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = secondaryColor
                                 )
                             },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(lineHeight = 18.sp),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = contentColor,
+                                lineHeight = 17.sp
+                            ),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 40.dp, max = 96.dp),
+                                .heightIn(min = 36.dp, max = 80.dp),
                             maxLines = 3,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
-                            )
+                            colors = glassTextFieldColors(isDarkTheme)
                         )
                         Spacer(Modifier.width(6.dp))
-                        val sendColor = if (isDarkTheme) AeroPalette.AccentBlueDark else AeroPalette.AccentBlue
+                        // Продолговатая овальная / pill-кнопка отправки с переливающимся dreamy градиентом
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(sendColor)
+                                .width(52.dp)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(dreamyBrush)
+                                .border(1.dp, Color(0x88FFFFFF), RoundedCornerShape(999.dp))
                                 .clickable {
                                     val trimmed = inputText.trim()
                                     val session = sessions.getOrNull(safeIndex)
@@ -839,7 +1013,7 @@ fun LucidLiveMainScreen(
 
                                         scope.launch {
                                             isTyping = true
-                                            delay(250)
+                                            delay(220)
                                             val replyText = LucidLiveOfflineAI.generateReply(trimmed, botName)
                                             val botMsg = ChatMessage(text = replyText, isUser = false)
                                             val latest = sessions.getOrNull(safeIndex) ?: sessionWithUser
@@ -855,10 +1029,10 @@ fun LucidLiveMainScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
                                 contentDescription = "Отправить",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -875,23 +1049,30 @@ fun LucidMessageBubble(message: ChatMessage, isDarkTheme: Boolean) {
     }
 
     val bubbleShape = RoundedCornerShape(
-        topStart = 16.dp,
-        topEnd = 16.dp,
-        bottomStart = if (message.isUser) 16.dp else 4.dp,
-        bottomEnd = if (message.isUser) 4.dp else 16.dp
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (message.isUser) 18.dp else 5.dp,
+        bottomEnd = if (message.isUser) 5.dp else 18.dp
     )
+
+    val textColor = if (isDarkTheme) LiquidGlassPalette.TextDarkPrimary else LiquidGlassPalette.TextLightPrimary
+    val timeColor = if (isDarkTheme) LiquidGlassPalette.TextDarkSecondary else LiquidGlassPalette.TextLightSecondary
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
     ) {
         if (message.isUser) {
-            val userBubbleColor = if (isDarkTheme) AeroPalette.AccentBlueDark else AeroPalette.AccentBlue
             Column(
                 modifier = Modifier
                     .widthIn(max = 300.dp)
                     .clip(bubbleShape)
-                    .background(userBubbleColor)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(LiquidGlassPalette.DreamySky, LiquidGlassPalette.DreamyMint)
+                        )
+                    )
+                    .border(1.dp, Color(0x77FFFFFF), bubbleShape)
                     .padding(horizontal = 13.dp, vertical = 9.dp)
             ) {
                 Text(
@@ -902,7 +1083,7 @@ fun LucidMessageBubble(message: ChatMessage, isDarkTheme: Boolean) {
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = timeStr,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = Color.White.copy(alpha = 0.82f),
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.align(Alignment.End)
                 )
@@ -911,18 +1092,18 @@ fun LucidMessageBubble(message: ChatMessage, isDarkTheme: Boolean) {
             Column(
                 modifier = Modifier
                     .widthIn(max = 300.dp)
-                    .glassPanel(bubbleShape, isDarkTheme, subtle = true)
+                    .liquidGlassSurface(bubbleShape, isDarkTheme, subtle = true)
                     .padding(horizontal = 13.dp, vertical = 9.dp)
             ) {
                 Text(
                     text = message.text,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = textColor,
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp)
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = timeStr,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = timeColor,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.align(Alignment.End)
                 )
@@ -945,7 +1126,10 @@ fun LucidSettingsScreen(
     var tempName by remember { mutableStateOf(botName) }
     var showClearedDialog by remember { mutableStateOf(false) }
 
-    AeroDreamyBackdrop(isDarkTheme = isDarkTheme) {
+    val contentColor = if (isDarkTheme) LiquidGlassPalette.TextDarkPrimary else LiquidGlassPalette.TextLightPrimary
+    val secondaryColor = if (isDarkTheme) LiquidGlassPalette.TextDarkSecondary else LiquidGlassPalette.TextLightSecondary
+
+    LiquidGlassBackdrop(isDarkTheme = isDarkTheme) {
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
@@ -954,7 +1138,7 @@ fun LucidSettingsScreen(
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .glassPanel(RoundedCornerShape(16.dp), isDarkTheme, subtle = false)
+                        .liquidGlassSurface(RoundedCornerShape(20.dp), isDarkTheme, subtle = false)
                 ) {
                     Row(
                         modifier = Modifier
@@ -963,12 +1147,18 @@ fun LucidSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", modifier = Modifier.size(22.dp))
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Назад",
+                                tint = contentColor,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                         Text(
                             text = "Настройки",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            color = contentColor
                         )
                     }
                 }
@@ -984,10 +1174,15 @@ fun LucidSettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .glassPanel(RoundedCornerShape(16.dp), isDarkTheme, subtle = false)
+                        .liquidGlassSurface(RoundedCornerShape(18.dp), isDarkTheme, subtle = false)
                         .padding(14.dp)
                 ) {
-                    Text("Имя ассистента", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Имя ассистента",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = contentColor
+                    )
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = tempName,
@@ -996,26 +1191,33 @@ fun LucidSettingsScreen(
                             if (it.isNotBlank()) onBotNameChange(it.trim())
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(14.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = contentColor),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = glassTextFieldColors(isDarkTheme)
                     )
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .glassPanel(RoundedCornerShape(16.dp), isDarkTheme, subtle = false)
+                        .liquidGlassSurface(RoundedCornerShape(18.dp), isDarkTheme, subtle = false)
                         .clickable { onThemeChange(!isDarkTheme) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Тёмная тема", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Тёмное стекло и глубокий синий фон",
+                            "Тёмная тема",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = contentColor
+                        )
+                        Text(
+                            "Тёмное стекло и глубокий ночной фон",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = secondaryColor
                         )
                     }
                     Switch(checked = isDarkTheme, onCheckedChange = onThemeChange)
@@ -1026,13 +1228,16 @@ fun LucidSettingsScreen(
                         onClearAllHistory()
                         showClearedDialog = true
                     },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = Color.White
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(46.dp)
                 ) {
-                    Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Удалить всю историю чатов")
                 }
@@ -1042,6 +1247,9 @@ fun LucidSettingsScreen(
         if (showClearedDialog) {
             AlertDialog(
                 onDismissRequest = { showClearedDialog = false },
+                containerColor = if (isDarkTheme) Color(0xFF102538) else Color(0xFFF5FBFF),
+                titleContentColor = contentColor,
+                textContentColor = contentColor,
                 confirmButton = {
                     TextButton(onClick = { showClearedDialog = false }) { Text("ОК") }
                 },
