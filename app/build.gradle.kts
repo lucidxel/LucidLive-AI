@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.simpleaichat"
+    namespace = "com.example.lucidliveai"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.example.simpleaichat"
+        applicationId = "com.example.lucidliveai"
         minSdk = 24
         targetSdk = 34
         versionCode = 1
