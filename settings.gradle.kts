@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "SimpleAIChat"
+rootProject.name = "LucidLive AI"
 include(":app")
