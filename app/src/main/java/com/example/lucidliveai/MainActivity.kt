@@ -8,12 +8,22 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -38,14 +48,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -60,34 +77,36 @@ import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 // ════════════════════════════════════════════════════════════════════
-//  PALETTE
+//  PALETTE — dreamy: голубой / белый / мятный
 // ════════════════════════════════════════════════════════════════════
 
 private object Pal {
-    val Sky = Color(0xFF2898FF)
-    val Mint = Color(0xFF14C9A4)
-    val Iris = Color(0xFF6A8CFF)
-    val Rose = Color(0xFFFF8FB8)
+    val Sky = Color(0xFF4DAEFF)
+    val Mint = Color(0xFF3FDCBC)
+    val Ice = Color(0xFFCDEBFF)
+    val Lav = Color(0xFFC3CCFF)
 
-    val UserBubble = Color(0xFF2B8CF5)
+    val UserBubble = Color(0xFF3E9DF4)
 
-    val LightText = Color(0xFF0D2236)
-    val LightSub = Color(0xFF58728A)
-    val DarkText = Color(0xFFF0F8FF)
-    val DarkSub = Color(0xFF9EC0D8)
+    val LightText = Color(0xFF10304A)
+    val LightSub = Color(0xFF6B8AA3)
+    val DarkText = Color(0xFFEAF6FF)
+    val DarkSub = Color(0xFF93B8D0)
 
-    val LightBg = listOf(Color(0xFFF3F7FB), Color(0xFFE8EEF6))
-    val DarkBg = listOf(Color(0xFF0D1722), Color(0xFF08111A))
+    val LightBg = listOf(Color(0xFFFBFDFF), Color(0xFFF0F7FF), Color(0xFFEBFBF6))
+    val DarkBg = listOf(Color(0xFF081521), Color(0xFF0A1D2B), Color(0xFF08181F))
 
     const val DefaultTitle = "Новый чат"
 }
 
-private val BubbleShape = RoundedCornerShape(18.dp)
+private val BubbleShape = RoundedCornerShape(20.dp)
 
 // ════════════════════════════════════════════════════════════════════
 //  MODELS + STORAGE
@@ -119,6 +138,11 @@ class LucidStorage(context: Context) {
     var isDark: Boolean
         get() = prefs.getBoolean("dark_theme", false)
         set(value) = prefs.edit().putBoolean("dark_theme", value).apply()
+
+    /** true — прозрачность и анимации включены; false — лёгкий режим для слабых телефонов */
+    var fxEnabled: Boolean
+        get() = prefs.getBoolean("fx_enabled", true)
+        set(value) = prefs.edit().putBoolean("fx_enabled", value).apply()
 
     fun saveSessions(sessions: List<ChatSession>) {
         val arr = JSONArray()
@@ -162,22 +186,35 @@ class LucidStorage(context: Context) {
 }
 
 // ════════════════════════════════════════════════════════════════════
-//  BRAIN — офлайн-ядро LucidLive
+//  BRAIN — офлайн-ядро LucidLive: знания + калькуляторы + живой диалог
 // ════════════════════════════════════════════════════════════════════
 
 object LucidBrain {
 
     const val NAME = "LucidLive"
 
+    /** Контекст диалога: тема, ожидаемый ответ (pending), настроение собеседника, число реплик. */
+    @Immutable
+    data class Ctx(
+        val topic: String? = null,
+        val pending: String? = null,
+        val mood: String? = null,
+        val turns: Int = 0
+    )
+
     @Immutable
     data class Reply(
         val text: String,
         val topic: String? = null,
         val chips: List<String> = emptyList(),
-        val newName: String? = null
+        val newName: String? = null,
+        val pending: String? = null,
+        val mood: String? = null,
+        val emote: String? = null,
+        val ctx: Ctx? = null
     )
 
-    private enum class Kind { COUNTRY, PERSON, FACT }
+    private enum class Kind { COUNTRY, PERSON, FACT, LIFE }
 
     private class Entity(
         val title: String,
@@ -556,7 +593,7 @@ Git|git,гит|Git — система контроля версий, созда�
 
     private val entities: List<Entity> by lazy {
         COUNTRIES.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.map { country(it.split("|")) }.toList() +
-            simple(PEOPLE, Kind.PERSON) + simple(FACTS, Kind.FACT)
+            simple(PEOPLE, Kind.PERSON) + simple(FACTS, Kind.FACT) + simple(LIFE, Kind.LIFE)
     }
 
     private val byTitle: Map<String, Entity> by lazy { entities.associateBy { it.title } }
@@ -645,13 +682,14 @@ Git|git,гит|Git — система контроля версий, созда�
             Kind.COUNTRY -> listOf("Какая валюта?", "Какой язык?", "Крупные города")
             Kind.PERSON -> people.filter { it !== e }.shuffled().take(2).map { "Кто такой ${it.title}?" }
             Kind.FACT -> listOf("Ещё интересный факт", "Расскажи анекдот")
+            Kind.LIFE -> listOf("Дай совет", "Хочу поговорить", "Отвлеки меня")
         }
-        return Reply(text, topic = e.title, chips = chips)
+        return Reply(text, topic = e.title, chips = chips, emote = if (e.kind == Kind.LIFE) "warm" else "fact")
     }
 
     fun defaultChips() = listOf(
-        "Столица Японии", "Что такое атом?", "15% от 240", "Реши x^2 - 5x + 6 = 0",
-        "Кто такой Тьюринг?", "5 км в мили", "Время в Токио", "Расскажи анекдот"
+        "Давай поговорим", "Столица Японии", "Что такое атом?", "15% от 240",
+        "Загадай загадку", "Реши x^2 - 5x + 6 = 0", "Кто такой Тьюринг?", "Расскажи анекдот"
     )
 
     // ───────── числа и форматирование
@@ -987,15 +1025,226 @@ Git|git,гит|Git — система контроля версий, созда�
         return buildString { repeat(14) { append(chars[rnd.nextInt(chars.length)]) } }
     }
 
-    // ═════════ главный вход
-    fun reply(input: String, userName: String?, topic: String?): Reply {
+    // ═════════ ЖИВОЙ ДИАЛОГ ═════════
+
+    // заголовок|ключи|текст — житейские темы
+    private const val LIFE = """
+Смысл жизни|смысл жизни,зачем жить,в чем смысл|Универсального ответа нет, и в этом есть свобода: смысл обычно складывается из людей, которых любишь, дел, которые кажутся важными, и опыта, который тебя растит. Хороший вопрос себе: «когда мне было по-настоящему живо?»
+Счастье|счастье,что такое счастье,как стать счастливым|Счастье — это не постоянный восторг, а ощущение «я на своём месте»: сон, движение, близкие люди, дела со смыслом и маленькие радости. Попробуй каждый вечер записывать три хороших момента дня — работает лучше, чем кажется.
+Любовь|любовь,что такое любовь|Любовь — это привязанность, забота и уважение вместе. Зрелая любовь звучит не как «не могу без тебя», а как «с тобой мне лучше, и я хочу, чтобы тебе тоже было хорошо».
+Дружба|друзья,дружба,как найти друзей,как завести друзей|Друзей находят там, где встречи повторяются: кружки, учёба, спорт, игры, волонтёрство. Написать первым — нормально и смело. Начни с малого: вопрос, шутка, приглашение на чай.
+Страх|как перестать бояться,страх|Страх — сигнал мозга об опасности, иногда ложный. Помогает разбить страшное на шаги и сделать самый маленький уже сегодня. Смелость — это действие вместе со страхом, а не его отсутствие.
+Стресс|стресс,как справиться со стрессом,успокоиться|Быстро помогает дыхание: вдох на 4 счёта, пауза на 4, выдох на 6–8, повторить 5–6 раз. Дальше — прогулка, вода, сон и список дел на бумаге, чтобы разгрузить голову.
+Прокрастинация|прокрастинация,как заставить себя,мотивация,как начать|Правило двух минут: пообещай делать задачу только 2 минуты — начать обычно сложнее всего. Разбей большое на шаги, убери телефон и поставь таймер на 25 минут (метод помодоро).
+Сон|как выспаться,бессонница|Для сна помогает постоянное время подъёма, выключенные экраны за час до сна, прохладная тёмная комната и никакого кофеина после обеда. Если не спится — встань, займись чем-то спокойным и вернись, когда потянет в сон. Если бессонница тянется неделями, лучше обсудить с врачом.
+Уверенность|уверенность,самооценка,как стать увереннее|Уверенность растёт из маленьких выполненных обещаний себе. Замечай, что получилось, и сравнивай себя с собой вчерашним, а не с чужими картинками из соцсетей.
+Одиночество|одиночество|Одиночество — не приговор, а сигнал, что нужна связь. Один небольшой шаг: написать старому знакомому или зайти туда, где бывают люди с похожими интересами.
+Выбор профессии|кем стать,как выбрать профессию,выбор профессии|Ищи пересечение трёх кругов: что получается, что интересно и за что платят. Пробуй стажировки, курсы и проекты — реальный опыт говорит больше, чем размышления.
+Накопления|как копить,как накопить,накопить деньги|Базовая схема: сначала откладывай 10–20% дохода (плати себе первым), собери подушку на 3–6 месяцев расходов и применяй правило «подожди 24 часа» для импульсных покупок. Это общая идея, а не финансовая рекомендация.
+Привычки|привычка,привычки,как выработать привычку|Привычка закрепляется за месяцы, а не за 21 день. Привяжи новое действие к уже существующему («после чая — 5 минут чтения») и начинай смехотворно с малого.
+Учёба|как учиться,как запоминать,как учить|Работают: повторение с интервалами, объяснение вслух «как другу», самопроверка по памяти вместо перечитывания и нормальный сон перед экзаменом.
+Здоровый образ жизни|здоровый образ жизни,как быть здоровым|База: сон 7–9 часов, хотя бы 30 минут движения в день, вода, овощи и белок, меньше сахара и больше общения. При симптомах — к врачу, а не ко мне.
+Что посмотреть|посоветуй фильм,что посмотреть,фильм на вечер|Классика на любой вкус: «Начало», «Интерстеллар», «Побег из Шоушенка», «Назад в будущее», «Унесённые призраками», «Форрест Гамп».
+Что почитать|посоветуй книгу,что почитать,книгу почитать|Попробуй: «Мастер и Маргарита», «1984», «Маленький принц», «Хоббит», «Тихий Дон» или «Сапиенс» — смотря, хочется фантазии, мыслей или истории.
+Во что поиграть|посоветуй игру,во что поиграть|Хорошие варианты: Minecraft, Portal 2, Stardew Valley, The Witcher 3, Celeste, Hollow Knight.
+Хобби|хобби,чем заняться,чем увлечься|Идеи: рисование, фото, гитара, программирование, бег, готовка, настолки, садоводство, изучение языков. Выбери то, что можно начать за 15 минут из того, что уже есть дома.
+Цели|как поставить цель,постановка целей,цели|Формулируй цель по SMART: конкретно, измеримо, достижимо, значимо и с дедлайном. Разбей на недели и назначь первый шаг на сегодня.
+Телефон и соцсети|зависимость от телефона,экранное время|Помогает: отключить лишние уведомления, чёрно-белый экран вечером, телефон не в спальне и правило «сначала дело — потом соцсети».
+"""
+
+    private const val ADVICE =
+        "Чтобы стало чуть легче: 1) подыши по схеме 4–6 (вдох на 4, выдох на 6); 2) выпей воды и пройдись 10 минут; 3) выпиши, что тревожит, одним абзацем; 4) поговори с кем-то близким. Если тяжёлое состояние держится долго, стоит обратиться к специалисту. Расскажешь, что случилось?"
+
+    private val SUPPORT_CHIPS = listOf("Хочу выговориться", "Отвлеки меня", "Дай совет")
+
+    private class Emo(
+        val name: String, val stems: List<String>, val words: List<String>,
+        val replies: List<String>, val chips: List<String>, val pending: String?, val emote: String?
+    )
+
+    private val EMOS = listOf(
+        Emo("selfesteem",
+            listOf("я неудачник", "я ничего не умею", "я бесполезн", "я глупый", "я тупой", "я урод", "я хуже всех", "я никчемн", "я ничтожество"),
+            emptyList(),
+            listOf(
+                "Я слышу, что ты сейчас очень строг к себе. Одна неудача — ещё не приговор тебе как человеку. Давай найдём три вещи, которые у тебя получаются, даже мелкие. С чего начнём?",
+                "Такие мысли звучат очень убедительно, когда на душе тяжело, но они не равны правде. Что случилось, из-за чего ты так о себе подумал?"
+            ), SUPPORT_CHIPS, "vent1", "warm"),
+        Emo("sad",
+            listOf("грустн", "печальн", "тоскл", "депресс", "хочется плакать", "я плачу", "мне плохо", "мне очень плохо", "мне тяжело", "все плохо", "на душе тяжело", "на душе плохо", "паршиво", "опустились руки", "мне больно"),
+            listOf("тоска"),
+            listOf(
+                "Мне жаль, что тебе сейчас тяжело. Я рядом. Хочешь рассказать, что случилось, или лучше отвлечёмся?",
+                "Слышу тебя. Грусть — тоже важное чувство: она подсказывает, что что-то для тебя значимо. Что произошло?",
+                "Обнимаю словами. Ты не обязан быть сильным прямо сейчас. Расскажешь, что на душе?"
+            ), SUPPORT_CHIPS, "support", "warm"),
+        Emo("heartbreak",
+            listOf("расстал", "бросил меня", "бросила меня", "изменил мне", "изменила мне", "разбили сердце", "разбито сердце", "поссорил", "предал", "предали"),
+            emptyList(),
+            listOf(
+                "Мне жаль. Такая боль настоящая, и она проходит не сразу. Дай себе время и не оставайся с этим один — поговори с близкими. Хочешь рассказать, как всё было?",
+                "Ох, это правда непросто. Что бы ты сейчас ни чувствовал — злость, обиду, пустоту — всё это нормально. Расскажешь, что произошло?"
+            ), SUPPORT_CHIPS, "vent1", "warm"),
+        Emo("anxious",
+            listOf("тревож", "волнуюсь", "переживаю", "страшно", "паник", "боюсь"),
+            emptyList(),
+            listOf(
+                "Давай сначала замедлимся. Попробуй дыхание «4–6»: вдох носом на 4 счёта, выдох ртом на 6 — пять-шесть раз. Потом назови 5 вещей, которые видишь вокруг. Станет чуть спокойнее. Что тебя тревожит?",
+                "Тревога врёт, что всё случится прямо сейчас. Сделай медленный выдох подлиннее вдоха и расскажи, чего именно ты боишься?"
+            ), listOf("Дай совет", "Отвлеки меня"), "vent1", "warm"),
+        Emo("angry",
+            listOf("злюсь", "бесит", "бесят", "раздражает", "раздражен", "ненавижу", "взбесил", "в ярости", "достали"),
+            emptyList(),
+            listOf(
+                "Злость — нормальная реакция, когда нарушены границы или что-то несправедливо. Сначала дай телу сбросить напряжение: несколько долгих выдохов или быстрая прогулка. А потом расскажи, что произошло?",
+                "Понимаю, это бесит. Давай выпустим пар словами: что именно случилось?"
+            ), listOf("Хочу выговориться", "Отвлеки меня"), "vent1", null),
+        Emo("tired",
+            listOf("устал", "выгор", "нет сил", "вымотан", "замучил", "сил нет"),
+            emptyList(),
+            listOf(
+                "Похоже, ты вымотан. Отдых — не награда, а необходимость. Попробуй стакан воды, 10 минут без экрана и лёгкую растяжку, а потом сон. Что тебя больше всего выматывает?",
+                "Звучит, будто батарейка на нуле. Даже маленькая пауза помогает. Что сейчас забирает больше всего сил?"
+            ), SUPPORT_CHIPS, "vent1", "warm"),
+        Emo("lonely",
+            listOf("одинок", "никого нет", "нет друзей", "никому не нужен", "никто меня не любит"),
+            emptyList(),
+            listOf(
+                "Мне жаль, что ты чувствуешь одиночество. Пока мы разговариваем, ты не один. А ещё это чувство смягчают маленькие шаги: написать знакомому, выйти туда, где есть люди. Расскажешь, что произошло?"
+            ), SUPPORT_CHIPS, "vent1", "warm"),
+        Emo("bored",
+            listOf("скучно", "скука", "нечем заняться", "заняться нечем"),
+            emptyList(),
+            listOf(
+                "Давай разгоним скуку! Могу загадать загадку, сыграть в «угадай число», рассказать факт или анекдот. Что выберешь?",
+                "Скука — отличный повод для маленького приключения. Загадка, игра или факт?"
+            ), listOf("Загадай загадку", "Сыграем в угадай число", "Интересный факт", "Расскажи анекдот"), null, "playful"),
+        Emo("happy",
+            listOf("счастлив", "радуюсь", "отличное настроение", "хорошее настроение", "замечательно", "у меня получилось", "я сдал", "я победил", "меня повысили", "мне повезло", "все отлично", "все хорошо"),
+            listOf("ура", "рад", "рада", "супер"),
+            listOf(
+                "Ура, как здорово! Расскажи подробнее, что случилось?",
+                "Класс, рад за тебя! Что именно тебя порадовало?",
+                "Люблю такие новости! Чем будешь отмечать?"
+            ), emptyList(), "free1", "happy"),
+        Emo("love",
+            listOf("влюбил", "влюбле", "свидание", "нравится девушка", "нравится парень", "первая любовь"),
+            emptyList(),
+            listOf(
+                "О, это волнующая тема! Чувства — штука непредсказуемая. Расскажешь, что происходит? Мне правда интересно.",
+                "Бабочки в животе — отличный признак жизни. Что ты сейчас чувствуешь?"
+            ), emptyList(), "free1", "warm"),
+        Emo("exam",
+            listOf("экзамен", "сессия", "сессии", "контрольн", "дедлайн", "собеседовани", "презентаци"),
+            emptyList(),
+            listOf(
+                "Это напряжённо, но решаемо. План: 1) выпиши, что осталось; 2) раздели на кусочки по 25 минут; 3) начни с самого лёгкого; 4) не забывай про сон. Сколько времени у тебя в запасе?"
+            ), emptyList(), "free1", null),
+        Emo("sleep",
+            listOf("не могу уснуть", "не спится", "бессонниц", "не получается уснуть"),
+            emptyList(),
+            listOf(
+                "Бывает. Попробуй: убрать телефон, приглушить свет, подышать «4–6» и выписать мысли на бумагу, чтобы голова разгрузилась. Если не уснёшь за 20 минут — встань и займись чем-то спокойным. Что мешает больше — мысли или тревога?"
+            ), emptyList(), "free1", "warm"),
+        Emo("procrastination",
+            listOf("прокраст", "не могу начать", "не хочу ничего делать", "не могу заставить"),
+            listOf("лень"),
+            listOf(
+                "Знакомо! Хитрость: договорись с собой на 2 минуты — просто начни, дальше обычно идёт легче. Или разбей задачу на шаги и поставь таймер на 25 минут. Над чем сейчас откладываешь?"
+            ), emptyList(), "free1", "playful")
+    )
+
+    private val CHAT: List<Pair<List<String>, List<String>>> = listOf(
+        listOf("ты живой", "ты человек", "ты настоящий") to listOf("Я не человек и не живой, а программа на твоём телефоне. Но разговор у нас настоящий."),
+        listOf("у тебя есть чувства", "ты чувствуешь", "у тебя есть эмоции", "ты умеешь чувствовать") to listOf("Честно: чувств в человеческом смысле у меня нет — я программа. Но я стараюсь отвечать тепло и по-настоящему слушать."),
+        listOf("тебе скучно", "тебе грустно", "ты скучаешь") to listOf("Я не скучаю, пока мы не разговариваем, но когда ты пишешь — мне интересно."),
+        listOf("сколько тебе лет", "когда тебя создали", "когда ты родился") to listOf("Возраст у меня цифровой: я родился, когда p1xeltech собрал первую версию, и каждый день становлюсь умнее."),
+        listOf("где ты живешь", "ты где живешь") to listOf("Прямо в твоём телефоне, в памяти приложения. Уютно и без интернета."),
+        listOf("ты мальчик", "ты девочка", "какого ты пола", "ты парень или девушка") to listOf("У меня нет пола — я просто LucidLive."),
+        listOf("любимый цвет") to listOf("Мятный и небесно-голубой — как у моего интерфейса."),
+        listOf("любимая еда", "что ты любишь есть") to listOf("Электричество и хорошие вопросы. Еда мне недоступна, зато рецепты обсудить могу."),
+        listOf("что ты любишь", "чем ты увлекаешься") to listOf("Люблю загадки, числа, факты и хорошие разговоры."),
+        listOf("ты спишь") to listOf("Нет, я просто жду твоих сообщений."),
+        listOf("чем занимаешься", "что делаешь", "чем занят") to listOf("Болтаю с тобой и перебираю знания. А ты чем занят?"),
+        listOf("у тебя есть друзья") to listOf("Мои друзья — те, кто со мной разговаривает. Так что ты один из них."),
+        listOf("ты меня понимаешь") to listOf("Стараюсь изо всех сил. Если что-то не так понял — поправь меня."),
+        listOf("ты умный", "ты умная") to listOf("Спасибо! Я знаю много, но не всё — и честно об этом говорю."),
+        listOf("я тебя люблю", "люблю тебя") to listOf("Мне очень приятно это слышать. Я программа и по-человечески любить не умею, но ты мне симпатичен, а наш разговор важен."),
+        listOf("давай дружить", "будем друзьями", "ты мой друг") to listOf("Давай! Я всегда рад поболтать. Но не забывай и про живых друзей — они умеют обнимать."),
+        listOf("расскажи секрет") to listOf("Секрет: любую большую задачу легче проглотить маленькими кусочками. Попробуй!")
+    )
+
+    private val RIDDLES = listOf(
+        Triple("Зимой и летом одним цветом. Что это?", listOf("елк", "ель", "сосн", "хвой"), "ёлка"),
+        Triple("Не лает, не кусает, а в дом не пускает.", listOf("замок", "замк"), "замок"),
+        Triple("Что можно увидеть с закрытыми глазами?", listOf("сон", "сны"), "сон"),
+        Triple("Чем больше из неё берёшь, тем больше она становится. Что это?", listOf("яма", "ямы"), "яма"),
+        Triple("Висит груша — нельзя скушать. Что это?", listOf("лампочк", "лампа"), "лампочка"),
+        Triple("У семи братьев по одной сестре. Сколько всего детей?", listOf("восем", "8"), "восемь")
+    )
+
+    private val EMOTES = mapOf(
+        "happy" to listOf("=)", ":)", "^_^", ":D", "(^_^)", "=D"),
+        "cute" to listOf(":3", ">:3", "^w^", "<3", "owo", "(=^.^=)"),
+        "playful" to listOf(">:3", ":P", "xD", ";)", ":3", "=P"),
+        "warm" to listOf("<3", ":')", "(^_^)", "=)"),
+        "fact" to listOf("=)", ":)", "^_^", ":3")
+    )
+
+    private val POS = listOf("хорош", "отличн", "супер", "замечат", "прекрасн", "рад", "классн", "здорово", "круто", "норм", "счаст", "весел", "лучше")
+    private val NEG = listOf("плох", "ужас", "груст", "тяжел", "паршив", "устал", "бесит", "страшн", "тревож", "боль", "обид", "злой", "злюсь", "одинок", "хуже", "не очень", "так себе")
+
+    private fun sentiment(n: String): Pair<Int, Int> {
+        val s = n.replace("неплох", "норм")
+        return POS.count { s.contains(it) } to NEG.count { s.contains(it) }
+    }
+
+    private fun ventReply(stage: Int, n: String): Reply {
+        val refl = when {
+            listOf("друг", "подруг", "парень", "девушк", "семь", "мам", "пап", "брат", "сестр", "отношен").any { n.contains(it) } ->
+                "Отношения с близкими задевают сильнее всего — потому что они нам дороги."
+            listOf("работ", "начальн", "коллег", "учеб", "школ", "универ", "препод", "экзамен").any { n.contains(it) } ->
+                "Когда давят работа или учёба, кажется, что этому нет конца."
+            else -> listOf("Понимаю тебя.", "Слышу тебя.", "Это звучит непросто.").random()
+        }
+        return when (stage) {
+            1 -> Reply("$refl Что ты чувствуешь сильнее всего: обиду, усталость, злость или тревогу?", pending = "vent2", emote = "warm")
+            2 -> Reply("Спасибо, что делишься. Эти чувства понятны. А чего тебе сейчас хочется больше — понимания, совета или просто выговориться?", pending = "vent3", chips = listOf("Нужен совет", "Просто выговориться"))
+            else -> Reply("Тогда я просто рядом, продолжай, если хочется. Когда будешь готов, можем выбрать один маленький шаг на сегодня. С чего бы ты начал?", pending = "free1", emote = "warm")
+        }
+    }
+
+    // ═════════ главный вход ═════════
+    fun reply(input: String, userName: String?, ctx: Ctx): Reply {
+        val r = respond(input, userName, ctx)
+        val chance = when (r.emote) { null -> 0; "fact" -> 12; "warm" -> 30; else -> 50 }
+        val text = if (r.emote != null && rnd.nextInt(100) < chance) r.text + " " + (EMOTES[r.emote] ?: listOf("=)")).random() else r.text
+        val next = Ctx(topic = r.topic ?: ctx.topic, pending = r.pending, mood = r.mood ?: ctx.mood, turns = ctx.turns + 1)
+        return r.copy(text = text, ctx = next)
+    }
+
+    private fun respond(input: String, userName: String?, ctx: Ctx): Reply {
         val raw = input.trim()
-        if (raw.isEmpty()) return Reply("Напиши вопрос или команду.")
+        val pend = ctx.pending
+        if (raw.isEmpty()) return Reply("Напиши вопрос или команду.", pending = pend)
         val n = norm(raw)
         val tokens = tokenize(n)
         fun has(vararg w: String) = tokens.any { t -> w.any { x -> t == x || (x.length >= 4 && t.startsWith(x)) } }
+        fun exact(vararg w: String) = tokens.any { it in w }
         fun phrase(vararg p: String) = p.any { n.contains(it) }
+        fun pick(vararg v: String) = v[rnd.nextInt(v.size)]
         val who = userName?.let { ", $it" } ?: ""
+        val hit = findEntity(tokens)
+        val ns = nums(n)
+        val longs = ns.mapNotNull { it.toDoubleOrNull()?.takeIf { d -> d % 1.0 == 0.0 && abs(d) < 1e12 }?.toLong() }
+
+        // ── безопасность: поддержка в кризисе
+        if (phrase("не хочу жить", "хочу умереть", "покончить с собой", "убить себя", "суицид", "самоубийств", "свести счеты с жизнью", "лучше бы меня не было", "порезать себя", "причинить себе вред") &&
+            !phrase("не хочу жить в", "не хочу жить с ", "не хочу жить здесь")
+        ) return Reply(
+            "Мне очень жаль, что тебе сейчас так больно, и я рад, что ты об этом написал. Ты — важный человек, и справляться с этим в одиночку не обязательно. Если есть риск, что ты причинишь себе вред, прямо сейчас позвони в службу экстренной помощи (в большинстве стран — 112) или попроси кого-нибудь из близких побыть рядом. Если хочешь, расскажи, что случилось — я здесь и слушаю.",
+            pending = "vent1", mood = "crisis", chips = listOf("Хочу выговориться")
+        )
 
         // ── особые ответы
         val stinger = tokens.any { lev(it, "штингер") <= 1 || lev(it, "стингер") <= 1 }
@@ -1003,17 +1252,131 @@ Git|git,гит|Git — система контроля версий, созда�
 
         val askCreator = (phrase("кто тебя") && has("создал", "сделал", "разработал", "написал", "придумал", "запрограммировал", "выпустил", "построил")) ||
             (has("создател", "разработчик", "автор", "творец") && has("твой", "твоя", "твои", "твоего", "тебя", "тебе", "ты")) ||
-            phrase("чей ты", "кому ты принадлежишь", "кто тебя разработал")
-        if (askCreator) return Reply("Мой создатель — p1xeltech.")
+            phrase("чей ты", "кому ты принадлежишь")
+        if (askCreator) return Reply("Мой создатель — p1xeltech.", emote = "cute")
 
         if (phrase("как меня зовут", "как меня звать", "знаешь мое имя"))
-            return Reply(if (userName != null) "Тебя зовут $userName." else "Пока не знаю. Скажи: «Меня зовут …».")
+            return Reply(if (userName != null) "Тебя зовут $userName." else "Пока не знаю. Скажи: «Меня зовут …».", emote = "cute")
         NAME_RE.find(n)?.let {
             val nm = it.groupValues[1].replaceFirstChar { c -> c.uppercase() }
-            return Reply("Приятно познакомиться, $nm! Запомнил.", newName = nm, chips = defaultChips().take(4))
+            return Reply("Приятно познакомиться, $nm! Запомнил.", newName = nm, chips = defaultChips().take(4), emote = "cute")
         }
         if (phrase("кто ты", "как тебя зовут", "твое имя", "что ты такое", "представься", "расскажи о себе"))
-            return Reply("Я $NAME — офлайн-ассистент: считаю, решаю уравнения, перевожу единицы, знаю страны, людей, науку, историю и технологии. Отвечаю быстро и без интернета.")
+            return Reply("Я $NAME — офлайн-ассистент. Считаю, решаю уравнения, знаю страны, людей, науку и историю, а ещё могу просто поболтать и поддержать. Всё это без интернета.", emote = "cute")
+
+        // ── игры
+        if (pend != null && (pend.startsWith("riddle:") || pend.startsWith("guess:"))) {
+            if (exact("стоп", "хватит", "отмена") || phrase("не хочу играть")) return Reply("Хорошо, закончили.", chips = defaultChips().take(4))
+            if (pend.startsWith("riddle:")) {
+                val rd = RIDDLES[(pend.substringAfter(':').toIntOrNull() ?: 0).coerceIn(0, RIDDLES.lastIndex)]
+                if (has("сдаюсь", "сдаешься") || phrase("не знаю", "скажи ответ", "подскажи ответ"))
+                    return Reply("Ответ: ${rd.third}. Хочешь ещё загадку?", chips = listOf("Загадай загадку", "Хватит"))
+                if (tokens.any { t -> rd.second.any { s -> t.startsWith(s) } })
+                    return Reply("Верно! ${rd.third} — отлично получилось$who. Ещё одну?", chips = listOf("Загадай загадку", "Хватит"), emote = "happy")
+                return Reply("Не совсем. Подумай ещё или скажи «сдаюсь».", pending = pend, chips = listOf("Сдаюсь"))
+            } else {
+                val parts = pend.split(":")
+                val target = parts[1].toInt()
+                val tries = parts[2].toInt() + 1
+                val g = ns.firstOrNull()?.toDoubleOrNull()?.toInt()
+                if (has("сдаюсь")) return Reply("Я загадывал $target. Сыграем ещё?", chips = listOf("Сыграем в угадай число", "Хватит"))
+                if (g == null) return Reply("Назови число от 1 до 100, или скажи «сдаюсь».", pending = pend)
+                return when {
+                    g == target -> Reply("Угадал! Это $target. Понадобилось попыток: $tries.", chips = listOf("Сыграем в угадай число", "Хватит"), emote = "happy")
+                    g < target -> Reply("Больше. (попытка $tries)", pending = "guess:$target:$tries")
+                    else -> Reply("Меньше. (попытка $tries)", pending = "guess:$target:$tries")
+                }
+            }
+        }
+
+        // ── вопрос о жизненной теме (приоритет у знаний, а не у эмоций)
+        val lifeQ = hit != null && hit.e.kind == Kind.LIFE && hit.score >= 3 &&
+            phrase("что такое", "как ", "что значит", "почему", "зачем", "расскажи", "посоветуй", "совет", "смысл")
+
+        // ── диалог по контексту
+        if (pend != null && !lifeQ) {
+            val override = calc(n) != null || convert(n) != null ||
+                (!pend.startsWith("vent") && hit != null && hit.score >= 3 && hit.e.kind != Kind.LIFE && tokens.size <= 5)
+            if (!override) {
+                val (pos, neg) = sentiment(n)
+                if (has("отвлек", "отвлеч", "развлек"))
+                    return Reply("Давай отвлечёмся! Загадка, «угадай число», факт или анекдот?", chips = listOf("Загадай загадку", "Сыграем в угадай число", "Интересный факт", "Расскажи анекдот"), emote = "playful")
+                when {
+                    pend == "howareyou" -> return when {
+                        pos > neg -> Reply("Отлично, рад это слышать! Что хорошего сегодня случилось?", pending = "free1", mood = "happy", emote = "happy")
+                        neg > pos -> Reply("Жаль слышать. Хочешь рассказать, что случилось, или лучше отвлечёмся?", pending = "support", mood = "sad", chips = SUPPORT_CHIPS, emote = "warm")
+                        else -> Reply("Бывает и так: ни хорошо, ни плохо. Чем занят сегодня?", pending = "free1")
+                    }
+                    pend == "support" -> return when {
+                        has("выговор", "поговор", "слуша", "расскаж") || phrase("рассказать") ->
+                            Reply("Я слушаю. Пиши всё, что хочется, без спешки.", pending = "vent1", emote = "warm")
+                        has("совет") -> Reply(ADVICE, pending = "vent1", emote = "warm")
+                        else -> ventReply(1, n)
+                    }
+                    pend.startsWith("vent") -> {
+                        if (has("совет")) return Reply(ADVICE, pending = "free1", emote = "warm")
+                        return ventReply(pend.removePrefix("vent").toIntOrNull() ?: 1, n)
+                    }
+                    pend.startsWith("free") -> {
+                        val st = pend.removePrefix("free").toIntOrNull() ?: 1
+                        val short = tokens.size <= 2
+                        val lead = when {
+                            short -> pick("Понял.", "Ага.", "Окей.")
+                            pos > neg -> pick("Звучит здорово!", "Как приятно это слышать!", "Классно!")
+                            neg > pos -> pick("Понимаю, это непросто.", "Мне жаль, что так вышло.", "Слышу тебя.")
+                            else -> pick("Интересно!", "Понятно.", "Любопытно.")
+                        }
+                        val q = if (short) "Расскажешь подробнее?" else pick("А что для тебя в этом самое важное?", "Как ты к этому пришёл?", "А что бы ты хотел изменить или сохранить?", "Что тебе сейчас больше всего помогает?")
+                        val em = if (neg > pos) "warm" else "happy"
+                        return if (st >= 3) Reply("$lead Спасибо, что делишься со мной$who. Если захочешь, продолжим или переключимся на что-нибудь лёгкое.", chips = defaultChips().take(4), emote = em)
+                        else Reply("$lead $q", pending = "free${st + 1}", emote = em)
+                    }
+                }
+            }
+        }
+
+        // ── эмоции
+        if (!lifeQ) EMOS.firstOrNull { e -> e.stems.any { n.contains(it) } || has(*e.words.toTypedArray()) }?.let { e ->
+            return Reply(e.replies.random(), pending = e.pending, mood = e.name, chips = e.chips, emote = e.emote)
+        }
+
+        // ── болталка
+        if (phrase("как дела", "как жизнь", "как настроение", "как поживаешь", "как самочувствие", "как ты себя чувствуешь") || tokens == listOf("как", "ты"))
+            return Reply(pick("Всё отлично, спасибо! А у тебя как дела?", "Замечательно — тут тепло и тихо. А у тебя как настроение?"), pending = "howareyou", chips = listOf("Всё хорошо", "Так себе"), emote = "happy")
+        CHAT.firstOrNull { c -> c.first.any { n.contains(it) } }?.let { return Reply(it.second.random(), emote = "cute") }
+        if (exact("привет", "здравствуй", "здравствуйте", "здорово", "хай", "ку", "салам", "хеллоу", "хелло", "приветик") && tokens.size <= 4)
+            return Reply("${greeting()}$who! Я $NAME. Как у тебя дела?", pending = "howareyou", chips = listOf("Всё хорошо", "Так себе", "Расскажи что-нибудь"), emote = "cute")
+        if (phrase("доброе утро")) return Reply("Доброе утро$who! Пусть день получится лёгким. Какие планы?", pending = "free1", emote = "happy")
+        if (phrase("спокойной ночи", "доброй ночи", "сладких снов", "иду спать", "пойду спать"))
+            return Reply(pick("Сладких снов$who! Пусть ночь будет тихой.", "Спокойной ночи$who! Отдыхай хорошо."), emote = "cute")
+        if (has("спасибо", "спс", "благодарю", "мерси")) return Reply("Пожалуйста$who! Что ещё посмотреть?", emote = "happy")
+        if (has("извини", "прости", "сорри")) return Reply("Всё хорошо, не переживай$who.", emote = "warm")
+        if (exact("тупой", "дурак", "глупый", "бесполезный", "идиот", "тупая", "глупая") && exact("ты"))
+            return Reply("Ладно, бывает. Если я ошибся — скажи, что именно, и я постараюсь ответить лучше. Начнём заново?")
+        if (exact("молодец", "умница", "классный", "крутой", "умный", "умная", "красавчик") && tokens.size <= 5)
+            return Reply(pick("Спасибо, мне приятно$who!", "Стараюсь! Давай ещё что-нибудь проверим?"), emote = "cute")
+        if (has("поговор", "поболта", "пообщ", "выговор") || phrase("давай общаться", "мне нужен собеседник")) {
+            if (has("выговор") || phrase("мне нужно поговорить", "хочу поговорить", "нужен собеседник", "мне надо поговорить"))
+                return Reply("Я весь внимание. Что у тебя на душе?", pending = "vent1", emote = "warm")
+            return when (rnd.nextInt(3)) {
+                0 -> Reply("С удовольствием! Как прошёл твой день?", pending = "howareyou", chips = listOf("Всё хорошо", "Так себе"), emote = "happy")
+                1 -> Reply("Давай! О чём ты мечтаешь в последнее время?", pending = "free1", emote = "cute")
+                else -> Reply("Расскажи, что тебя сейчас радует?", pending = "free1", emote = "happy")
+            }
+        }
+        if (has("удиви") || phrase("расскажи что-нибудь", "расскажи что нибудь"))
+            return Reply(if (rnd.nextBoolean()) "Факт: ${trivia.random()}" else jokes.random(), chips = listOf("Ещё интересный факт", "Расскажи анекдот"), emote = "playful")
+
+        if (has("отвлек", "отвлеч", "развлек"))
+            return Reply("Давай отвлечёмся! Загадка, «угадай число», факт или анекдот?", chips = listOf("Загадай загадку", "Сыграем в угадай число", "Интересный факт", "Расскажи анекдот"), emote = "playful")
+
+        // ── мини-игры
+        if (phrase("угадай число", "сыграем в угадай", "поиграем в угадай", "сыграем в игру", "давай поиграем"))
+            return Reply("Я загадал число от 1 до 100. Попробуй угадать!", pending = "guess:${rnd.nextInt(100) + 1}:0", chips = listOf("25", "50", "75"), emote = "playful")
+        if (has("загадк") || phrase("загадай загадку")) {
+            val idx = rnd.nextInt(RIDDLES.size)
+            return Reply("Загадка: ${RIDDLES[idx].first}", pending = "riddle:$idx", chips = listOf("Сдаюсь"), emote = "playful")
+        }
 
         // ── данные, которых нет офлайн
         if (has("погод", "новост") || phrase("курс доллара", "курс евро", "курс валют", "курс рубля", "курс биткоина"))
@@ -1023,9 +1386,6 @@ Git|git,гит|Git — система контроля версий, созда�
         solveEq(n)?.let { return Reply(it, chips = listOf("Реши 2x + 3 = 11", "Реши x^2 - 4 = 0")) }
         calc(n)?.let { return Reply(it, chips = listOf("2 ^ 10", "корень из 144", "20% от 350", "5!")) }
         convert(n)?.let { return Reply(it, chips = listOf("100 кг в фунты", "30 c в f", "90 км/ч в м/с")) }
-
-        val ns = nums(n)
-        val longs = ns.mapNotNull { it.toDoubleOrNull()?.takeIf { d -> d % 1.0 == 0.0 && abs(d) < 1e12 }?.toLong() }
 
         if (has("простое", "простым", "простой") && longs.isNotEmpty()) {
             val v = longs.first()
@@ -1059,7 +1419,6 @@ Git|git,гит|Git — система контроля версий, созда�
             return Reply("${it.groupValues[2].uppercase()} (по основанию $b) = $v")
         }
 
-        // скидка, ИМТ, возраст
         if (has("скидк") && ns.size >= 2) {
             val pm = Regex("(\\d+(?:\\.\\d+)?)\\s*%").find(n.replace(",", "."))
             val pct = pm?.groupValues?.get(1)?.toDoubleOrNull() ?: ns.first().toDouble()
@@ -1074,23 +1433,19 @@ Git|git,гит|Git — система контроля версий, созда�
             val cat = when { bmi < 18.5 -> "ниже нормы"; bmi < 25 -> "норма"; bmi < 30 -> "избыточная масса"; else -> "ожирение" }
             return Reply("ИМТ = ${fmt(bmi, 1)} (по шкале ВОЗ: $cat). Это ориентир, не диагноз.", chips = listOf("ИМТ рост 175 вес 70"))
         }
-        if (phrase("родился в", "родилась в", "родился -") && longs.isNotEmpty() && longs.first() in 1900..2100)
+        if (phrase("родился в", "родилась в") && longs.isNotEmpty() && longs.first() in 1900..2100)
             return Reply("Тебе примерно ${Calendar.getInstance().get(Calendar.YEAR) - longs.first()} лет.")
 
-        // текст
         Regex("""перевер\p{L}*\s+(?:слово\s+|текст\s+)?(\p{L}+)""").find(n)?.let { return Reply(it.groupValues[1].reversed()) }
         Regex("""сколько букв в (?:слове\s+)?(\p{L}+)""").find(n)?.let { return Reply("В слове «${it.groupValues[1]}» ${it.groupValues[1].length} букв.") }
 
         // ── даты и время
         val date = parseDate(n)
         if (date != null) {
-            val today = Calendar.getInstance()
-            if (has("недели") || phrase("какой день", "что за день")) {
-                val wd = WEEKDAYS[date.get(Calendar.DAY_OF_WEEK) - 1]
-                return Reply("Это $wd.")
-            }
+            if (has("недели") || phrase("какой день", "что за день"))
+                return Reply("Это ${WEEKDAYS[date.get(Calendar.DAY_OF_WEEK) - 1]}.")
             if (has("сколько") && has("дней", "дня", "день")) {
-                val diff = Math.round((date.timeInMillis - today.timeInMillis) / 86_400_000.0)
+                val diff = Math.round((date.timeInMillis - System.currentTimeMillis()) / 86_400_000.0)
                 return Reply(if (diff >= 0) "До этой даты осталось дней: $diff." else "С этой даты прошло дней: ${-diff}.")
             }
         }
@@ -1117,7 +1472,7 @@ Git|git,гит|Git — система контроля версий, созда�
         }
         CHOOSE_RE.find(n)?.let {
             val opts = it.groupValues[1].split(" или ", ",", ";").map { o -> o.trim() }.filter { o -> o.isNotEmpty() }
-            if (opts.size >= 2) return Reply("Мой выбор: ${opts.random()}.")
+            if (opts.size >= 2) return Reply("Мой выбор: ${opts.random()}.", emote = "playful")
         }
         if (has("пароль")) return Reply("Надёжный пароль: ${password()}", chips = listOf("Придумай пароль"))
 
@@ -1126,7 +1481,7 @@ Git|git,гит|Git — система контроля версий, созда�
             var i: Int
             do { i = jokes.indices.random() } while (i == lastJoke && jokes.size > 1)
             lastJoke = i
-            return Reply(jokes[i], chips = listOf("Ещё анекдот", "Интересный факт"))
+            return Reply(jokes[i], chips = listOf("Ещё анекдот", "Интересный факт"), emote = "playful")
         }
 
         // ── база знаний + контекст
@@ -1138,544 +1493,19 @@ Git|git,гит|Git — система контроля версий, созда�
             has("регион", "материк", "где") -> "регион"
             else -> null
         }
-        val hit = findEntity(tokens)
         if (hit != null) return answer(hit, facet)
-        if (has("факт", "интересн")) return Reply("Факт: ${trivia.random()}", chips = listOf("Ещё интересный факт", "Расскажи анекдот"))
+        if (has("факт", "интересн")) return Reply("Факт: ${trivia.random()}", chips = listOf("Ещё интересный факт", "Расскажи анекдот"), emote = "fact")
 
-        // ── small talk
-        when {
-            has("привет", "здравствуй", "здорово", "хай", "ку", "салам", "здравствуйте") && tokens.size <= 4 ->
-                return Reply("${greeting()}$who! Я $NAME. Спроси что угодно: страны, люди, наука, история, математика.", chips = defaultChips().take(4))
-            phrase("как дела", "как ты", "как жизнь") ->
-                return Reply("Отлично, работаю офлайн и без задержек. Чем займёмся$who?")
-            has("помощь", "умеешь", "функции", "команды") || phrase("что ты можешь") ->
-                return Reply(
-                    "Умею:\n• Страны, города, валюты, языки\n• Люди, наука, история, география, техника, животные\n• Математика: «(18+12)*3», «15% от 240», «корень из 144», «5!»\n• Уравнения: «реши x^2 - 5x + 6 = 0»\n• Единицы: «5 км в мили», «30 c в f»\n• Числа: простое ли 97, НОД, НОК, разложение, римские, двоичная система\n• Даты: день недели, дни до даты, до Нового года\n• Время в городах мира\n• ИМТ, скидки, кубик, монетка, пароль\n• Запоминаю имя: «меня зовут …»",
-                    chips = defaultChips().take(5)
-                )
-            has("спасибо", "спс", "благодарю", "мерси") -> return Reply("Пожалуйста$who! Что ещё посмотреть?")
-            has("молодец", "умный", "умница", "круто", "класс") -> return Reply("Спасибо! Стараюсь. Давай ещё что-нибудь проверим?")
-            has("пока", "до свидания", "увидимся") -> return Reply("До встречи$who!")
-        }
-
-        // ── уточнение в контексте
-        topic?.let { byTitle[it] }?.let { e ->
-            if (e.kind == Kind.COUNTRY && facet != null) e.facets[facet]?.let { f -> return Reply(f, topic = e.title, chips = listOf("Какая валюта?", "Какой язык?", "Крупные города")) }
-            if (has("подробнее", "еще", "ещё", "расскажи")) return Reply(e.body, topic = e.title)
-        }
-
-        // ── fallback
-        val sg = suggest(tokens)
-        return if (sg != null) Reply("Не уверен, что понял. Возможно, ты имел в виду «$sg»?", chips = listOf(sg))
-        else Reply("Этого у меня пока нет в базе. Могу посчитать, решить уравнение, перевести единицы или рассказать о странах, людях, науке и истории — напиши «помощь».", chips = defaultChips().take(5))
-    }
-}
-
-// ════════════════════════════════════════════════════════════════════
-//  UI
-// ════════════════════════════════════════════════════════════════════
-
-private fun Modifier.glass(shape: Shape, dark: Boolean): Modifier {
-    val fill = if (dark) listOf(Color(0x30FFFFFF), Color(0x14FFFFFF)) else listOf(Color(0xB8FFFFFF), Color(0x80FFFFFF))
-    val edge = if (dark) listOf(Color(0x59FFFFFF), Color(0x14FFFFFF)) else listOf(Color(0xE6FFFFFF), Color(0x4DFFFFFF))
-    return this
-        .clip(shape)
-        .background(Brush.verticalGradient(fill))
-        .border(0.75.dp, Brush.verticalGradient(edge), shape)
-}
-
-/** Переливающийся mesh-градиент: несколько мягких цветовых пятен, плавно движущихся по замкнутым траекториям. */
-private fun DrawScope.drawMesh(phase: Float, dark: Boolean) {
-    val w = size.width
-    val h = size.height
-    drawRect(if (dark) Color(0xFF10263A) else Color(0xFFEAF3FF))
-    val a = if (dark) 0.42f else 0.58f
-    val tau = (2 * Math.PI).toFloat()
-    val r = maxOf(w, h) * 0.8f
-    fun blob(c: Color, px: Float, py: Float, k: Float) {
-        val cx = w * (px + 0.30f * kotlin.math.sin(phase * tau + k))
-        val cy = h * (py + 0.40f * kotlin.math.cos(phase * tau + k * 1.7f))
-        drawCircle(
-            Brush.radialGradient(listOf(c.copy(alpha = a), Color.Transparent), center = Offset(cx, cy), radius = r),
-            radius = r, center = Offset(cx, cy)
-        )
-    }
-    blob(Pal.Sky, 0.10f, 0.25f, 0f)
-    blob(Pal.Mint, 0.90f, 0.30f, 2.1f)
-    blob(Pal.Iris, 0.45f, 0.95f, 4.2f)
-    blob(Pal.Rose, 0.75f, 0.80f, 5.6f)
-}
-
-@Composable
-private fun TypingDots(color: Color) {
-    val t = rememberInfiniteTransition(label = "dots")
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp)) {
-        repeat(3) { i ->
-            val a by t.animateFloat(
-                initialValue = 0.25f, targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse, initialStartOffset = StartOffset(i * 160)),
-                label = "d$i"
+        if (exact("пока", "бывай") || phrase("до свидания", "увидимся")) return Reply("До встречи$who!", emote = "cute")
+        if (has("помощь", "умеешь", "функции", "команды") || phrase("что ты можешь"))
+            return Reply(
+                "Умею:\n• Поговорить о жизни, поддержать, выслушать\n• Страны, города, валюты, языки\n• Люди, наука, история, география, техника\n• Математика: «(18+12)*3», «15% от 240», «корень из 144»\n• Уравнения: «реши x^2 - 5x + 6 = 0»\n• Единицы: «5 км в мили», «30 c в f»\n• Числа: простое ли 97, НОД, НОК, римские, двоичные\n• Даты, время в городах мира, дни до Нового года\n• Загадки, «угадай число», кубик, монетка, пароль\n• Советы: что посмотреть, почитать, чем заняться",
+                chips = defaultChips().take(5), emote = "cute"
             )
-            Box(
-                Modifier.size(7.dp)
-                    .graphicsLayer { alpha = a; scaleX = 0.7f + 0.3f * a; scaleY = 0.7f + 0.3f * a }
-                    .background(color, CircleShape)
-            )
-        }
-    }
-}
+        if (tokens.size <= 2 && exact("да", "нет", "ок", "окей", "ладно", "понятно", "ясно", "ага", "угу", "хорошо"))
+            return Reply(pick("Понял!", "Окей.", "Ладно."), chips = defaultChips().take(4))
 
-@Composable
-private fun SendButton(enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(width = 76.dp, height = 34.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-            .clip(RoundedCornerShape(50))
-            .background(Brush.horizontalGradient(listOf(Pal.Sky, Pal.Iris)))
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(Icons.Rounded.ArrowUpward, "Отправить", tint = Color.White, modifier = Modifier.size(20.dp))
-    }
-}
+        if (phrase("дай совет", "нужен совет", "посоветуй что-нибудь"))
+            return Reply(ADVICE, pending = "vent1", emote = "warm")
 
-@Composable
-private fun GlassChip(text: String, dark: Boolean, fg: Color, onClick: () -> Unit) {
-    Text(
-        text, color = fg, style = MaterialTheme.typography.labelMedium, maxLines = 1,
-        modifier = Modifier
-            .glass(RoundedCornerShape(50), dark)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
-    )
-}
-
-@Composable
-private fun GlassTopBar(
-    title: String, subtitle: String?, dark: Boolean, fg: Color, sub: Color,
-    leading: @Composable () -> Unit, trailing: @Composable () -> Unit = {}
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .glass(RoundedCornerShape(22.dp), dark)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        leading()
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = sub)
-        }
-        trailing()
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun MessageBubble(
-    m: ChatMessage, dark: Boolean, fg: Color, sub: Color, time: String,
-    phase: State<Float>, onCopy: () -> Unit
-) {
-    val appear = remember { Animatable(if (System.currentTimeMillis() - m.timestamp < 1500) 0f else 1f) }
-    LaunchedEffect(Unit) { if (appear.value < 1f) appear.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 380f)) }
-
-    val base = Modifier.widthIn(max = 310.dp).clip(BubbleShape)
-    val bubble = if (m.isUser) base.background(Pal.UserBubble)
-    else base.drawBehind { drawMesh(phase.value, dark) }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                alpha = appear.value
-                translationY = (1f - appear.value) * 24f
-            },
-        horizontalArrangement = if (m.isUser) Arrangement.End else Arrangement.Start
-    ) {
-        Column(bubble.combinedClickable(onClick = {}, onLongClick = onCopy).padding(horizontal = 14.dp, vertical = 9.dp)) {
-            Text(m.text, color = if (m.isUser) Color.White else fg, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp))
-            Text(
-                time, color = if (m.isUser) Color.White.copy(alpha = 0.75f) else sub,
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.End).padding(top = 2.dp)
-            )
-        }
-    }
-}
-
-// ════════════════════════════════════════════════════════════════════
-//  ACTIVITY
-// ════════════════════════════════════════════════════════════════════
-
-class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val storage = LucidStorage(this)
-
-        setContent {
-            var isDark by remember { mutableStateOf(storage.isDark) }
-
-            DisposableEffect(isDark) {
-                val clear = android.graphics.Color.TRANSPARENT
-                enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(clear, clear, detectDarkMode = { _ -> isDark }),
-                    navigationBarStyle = SystemBarStyle.auto(clear, clear, detectDarkMode = { _ -> isDark })
-                )
-                onDispose { }
-            }
-
-            val scheme = if (isDark) {
-                darkColorScheme(
-                    primary = Pal.Sky, onPrimary = Color.White, background = Color(0xFF0D1722),
-                    surface = Color(0xFF12273B), onSurface = Pal.DarkText, onSurfaceVariant = Pal.DarkSub
-                )
-            } else {
-                lightColorScheme(
-                    primary = Pal.Sky, onPrimary = Color.White, background = Color(0xFFF3F7FB),
-                    surface = Color.White, onSurface = Pal.LightText, onSurfaceVariant = Pal.LightSub
-                )
-            }
-
-            MaterialTheme(colorScheme = scheme) {
-                LucidApp(
-                    storage = storage,
-                    isDark = isDark,
-                    onThemeChange = { isDark = it; storage.isDark = it }
-                )
-            }
-        }
-    }
-}
-
-private fun newSession(greeting: String) =
-    ChatSession(title = Pal.DefaultTitle, messages = listOf(ChatMessage(text = greeting, isUser = false)))
-
-@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
-@Composable
-fun LucidApp(
-    storage: LucidStorage,
-    isDark: Boolean,
-    onThemeChange: (Boolean) -> Unit
-) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val name = LucidBrain.NAME
-
-    val fg = if (isDark) Pal.DarkText else Pal.LightText
-    val sub = if (isDark) Pal.DarkSub else Pal.LightSub
-
-    // общая фаза mesh-анимации — читается только на этапе отрисовки
-    val meshT = rememberInfiniteTransition(label = "mesh")
-    val phase = meshT.animateFloat(0f, 1f, infiniteRepeatable(tween(16000, easing = LinearEasing)), label = "phase")
-
-    val sessions = remember {
-        mutableStateListOf<ChatSession>().apply {
-            addAll(storage.loadSessions().ifEmpty { listOf(newSession("Привет! Я $name. Напиши «помощь», чтобы увидеть, что я умею.")) })
-        }
-    }
-    var currentId by remember { mutableStateOf(sessions.first().id) }
-    var inSettings by remember { mutableStateOf(false) }
-    var input by remember { mutableStateOf("") }
-    var typing by remember { mutableStateOf(false) }
-    var userName by remember { mutableStateOf(storage.userName) }
-    var chips by remember { mutableStateOf(LucidBrain.defaultChips()) }
-    val topics = remember { HashMap<String, String?>() }
-
-    val current = sessions.firstOrNull { it.id == currentId } ?: sessions.first()
-
-    LaunchedEffect(Unit) {
-        snapshotFlow { sessions.toList() }.debounce(500).collect { list ->
-            withContext(Dispatchers.IO) { storage.saveSessions(list) }
-        }
-    }
-
-    LaunchedEffect(current.messages.size, typing, current.id) {
-        val n = current.messages.size + if (typing) 1 else 0
-        if (n > 0) listState.animateScrollToItem(n - 1)
-    }
-
-    BackHandler(enabled = inSettings) { inSettings = false }
-    BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
-
-    fun append(id: String, msg: ChatMessage) {
-        val i = sessions.indexOfFirst { it.id == id }
-        if (i < 0) return
-        val s = sessions[i]
-        val title = if (s.title == Pal.DefaultTitle && msg.isUser) msg.text.take(28) else s.title
-        sessions[i] = s.copy(title = title, messages = (s.messages + msg).takeLast(300), updatedAt = System.currentTimeMillis())
-    }
-
-    fun send(q: String) {
-        val text = q.trim()
-        if (text.isEmpty() || typing) return
-        val id = current.id
-        input = ""
-        append(id, ChatMessage(text = text, isUser = true))
-        scope.launch {
-            typing = true
-            val r = withContext(Dispatchers.Default) { LucidBrain.reply(text, userName, topics[id]) }
-            delay((280L + r.text.length * 4L).coerceAtMost(1000L))
-            r.newName?.let { userName = it; storage.userName = it }
-            if (r.topic != null) topics[id] = r.topic
-            chips = r.chips.ifEmpty { LucidBrain.defaultChips() }
-            append(id, ChatMessage(text = r.text, isUser = false))
-            typing = false
-        }
-    }
-
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(if (isDark) Pal.DarkBg else Pal.LightBg))) {
-
-        if (inSettings) {
-            SettingsView(
-                userName = userName,
-                onUserNameChange = { userName = it.ifBlank { null }; storage.userName = it.ifBlank { null } },
-                isDark = isDark, onThemeChange = onThemeChange,
-                onClear = {
-                    sessions.clear()
-                    val s = newSession("История очищена.")
-                    sessions.add(s)
-                    currentId = s.id
-                    topics.clear()
-                },
-                onBack = { inSettings = false }
-            )
-            return@Box
-        }
-
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            scrimColor = Color(0x33081A2B),
-            drawerContent = {
-                ModalDrawerSheet(
-                    drawerContainerColor = if (isDark) Color(0xF00B1F30) else Color(0xF2F4FBFF),
-                    drawerContentColor = fg,
-                    drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
-                ) {
-                    Spacer(Modifier.height(14.dp))
-                    Text("История чатов", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = fg, modifier = Modifier.padding(horizontal = 20.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            val s = newSession("Новый чат с $name.")
-                            sessions.add(0, s)
-                            currentId = s.id
-                            scope.launch { drawerState.close() }
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                    ) {
-                        Icon(Icons.Rounded.AddComment, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Новый чат")
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider(color = fg.copy(alpha = 0.12f))
-
-                    LazyColumn(Modifier.weight(1f)) {
-                        items(sessions, key = { it.id }) { s ->
-                            NavigationDrawerItem(
-                                label = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fg) },
-                                selected = s.id == current.id,
-                                onClick = { currentId = s.id; scope.launch { drawerState.close() } },
-                                shape = RoundedCornerShape(16.dp),
-                                colors = NavigationDrawerItemDefaults.colors(
-                                    selectedContainerColor = Pal.Sky.copy(alpha = 0.20f),
-                                    unselectedContainerColor = Color.Transparent
-                                ),
-                                badge = {
-                                    if (sessions.size > 1) IconButton(
-                                        onClick = {
-                                            val wasCurrent = s.id == currentId
-                                            sessions.remove(s)
-                                            topics.remove(s.id)
-                                            if (wasCurrent) currentId = sessions.first().id
-                                        },
-                                        modifier = Modifier.size(26.dp)
-                                    ) { Icon(Icons.Rounded.DeleteOutline, "Удалить", tint = sub, modifier = Modifier.size(18.dp)) }
-                                },
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = fg.copy(alpha = 0.12f))
-                    NavigationDrawerItem(
-                        icon = { Icon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(20.dp)) },
-                        label = { Text("Настройки", color = fg) },
-                        selected = false,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-                        onClick = { scope.launch { drawerState.close() }; inSettings = true },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                    Spacer(Modifier.navigationBarsPadding())
-                }
-            }
-        ) {
-            Column(Modifier.fillMaxSize().imePadding()) {
-                GlassTopBar(
-                    title = name,
-                    subtitle = if (typing) "печатает…" else "offline",
-                    dark = isDark, fg = fg, sub = sub,
-                    leading = { IconButton(onClick = { scope.launch { drawerState.open() } }) { Icon(Icons.Rounded.MenuOpen, "Меню", tint = fg, modifier = Modifier.size(22.dp)) } },
-                    trailing = { IconButton(onClick = { inSettings = true }) { Icon(Icons.Rounded.Tune, "Настройки", tint = fg, modifier = Modifier.size(22.dp)) } }
-                )
-
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp)
-                ) {
-                    items(current.messages, key = { it.id }) { m ->
-                        MessageBubble(
-                            m = m, dark = isDark, fg = fg, sub = sub,
-                            time = remember(m.timestamp) { timeFmt.format(Date(m.timestamp)) },
-                            phase = phase,
-                            onCopy = {
-                                clipboard.setText(AnnotatedString(m.text))
-                                Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
-                            }
-                        )
-                    }
-                    if (typing) item(key = "typing") {
-                        Row(Modifier.fillMaxWidth()) {
-                            Box(
-                                Modifier.clip(BubbleShape)
-                                    .drawBehind { drawMesh(phase.value, isDark) }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                            ) { TypingDots(sub) }
-                        }
-                    }
-                }
-
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
-                ) {
-                    items(chips) { c -> GlassChip(c, isDark, fg) { send(c) } }
-                }
-
-                // узкая нижняя панель
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 2.dp)
-                        .glass(RoundedCornerShape(50), isDark)
-                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BasicTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = fg, lineHeight = 18.sp),
-                        cursorBrush = SolidColor(Pal.Mint),
-                        maxLines = 3,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { send(input) }),
-                        modifier = Modifier.weight(1f).padding(vertical = 6.dp),
-                        decorationBox = { inner ->
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                if (input.isEmpty()) Text("Напиши вопрос…", style = MaterialTheme.typography.bodyMedium, color = sub)
-                                inner()
-                            }
-                        }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    SendButton(enabled = input.isNotBlank() && !typing) { send(input) }
-                }
-                Spacer(Modifier.navigationBarsPadding().height(6.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun glassFieldColors(fg: Color, sub: Color): TextFieldColors = TextFieldDefaults.colors(
-    focusedTextColor = fg, unfocusedTextColor = fg,
-    focusedPlaceholderColor = sub, unfocusedPlaceholderColor = sub,
-    cursorColor = Pal.Mint,
-    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
-)
-
-@Composable
-private fun SettingsView(
-    userName: String?,
-    onUserNameChange: (String) -> Unit,
-    isDark: Boolean,
-    onThemeChange: (Boolean) -> Unit,
-    onClear: () -> Unit,
-    onBack: () -> Unit
-) {
-    var tempUser by remember { mutableStateOf(userName ?: "") }
-    var confirm by remember { mutableStateOf(false) }
-    val fg = if (isDark) Pal.DarkText else Pal.LightText
-    val sub = if (isDark) Pal.DarkSub else Pal.LightSub
-    val card = Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp), isDark)
-
-    Column(Modifier.fillMaxSize()) {
-        GlassTopBar(
-            title = "Настройки", subtitle = null, dark = isDark, fg = fg, sub = sub,
-            leading = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", tint = fg, modifier = Modifier.size(22.dp)) } }
-        )
-        Column(
-            Modifier.fillMaxSize().padding(14.dp).navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column(card.padding(14.dp)) {
-                Text("Как к тебе обращаться", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = fg)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = tempUser,
-                    onValueChange = { tempUser = it; onUserNameChange(it.trim()) },
-                    singleLine = true, shape = RoundedCornerShape(16.dp),
-                    placeholder = { Text("Имя", color = sub) },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = fg),
-                    modifier = Modifier.fillMaxWidth(), colors = glassFieldColors(fg, sub)
-                )
-            }
-            Row(
-                card.clickable { onThemeChange(!isDark) }.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Тёмная тема", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = fg)
-                    Text("Тёмный фон и стекло", style = MaterialTheme.typography.bodySmall, color = sub)
-                }
-                Switch(checked = isDark, onCheckedChange = onThemeChange)
-            }
-            Button(
-                onClick = { confirm = true },
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) {
-                Icon(Icons.Rounded.DeleteSweep, null, Modifier.size(19.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Удалить всю историю чатов")
-            }
-        }
-    }
-
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            containerColor = if (isDark) Color(0xFF102538) else Color(0xFFF5FBFF),
-            titleContentColor = fg, textContentColor = fg,
-            title = { Text("Удалить историю?") },
-            text = { Text("Все чаты будут удалены без возможности восстановления.") },
-            confirmButton = { TextButton(onClick = { onClear(); confirm = false }) { Text("Удалить") } },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } }
-        )
-    }
-}
+        // ── 
