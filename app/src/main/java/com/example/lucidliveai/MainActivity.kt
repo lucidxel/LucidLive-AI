@@ -1,6 +1,6 @@
 package com.example.lucidliveai
 
-import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -15,6 +15,8 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -29,11 +31,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -41,9 +45,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -51,10 +58,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.*
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -62,7 +74,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -71,17 +82,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.security.SecureRandom
 import java.text.SimpleDateFormat
-import java.util.*
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.math.sqrt
+import java.util.Date
+import java.util.Locale
 
 // ════════════════════════════════════════════════════════════════════
 //  PALETTE — dreamy: голубой / белый / мятный
@@ -109,28 +112,75 @@ private object Pal {
 private val BubbleShape = RoundedCornerShape(20.dp)
 
 // ════════════════════════════════════════════════════════════════════
-//  UI — dreamy liquid glass
+//  МОДЕЛИ И ПЛАНЫ (демо)
 // ════════════════════════════════════════════════════════════════════
 
-/** Жидкое стекло. При fx = false — простая плотная панель без прозрачности (для слабых телефонов). */
-private fun Modifier.glass(shape: Shape, dark: Boolean, fx: Boolean): Modifier {
+private class AiModel(val name: String, val desc: String, val locked: Boolean)
+
+private val MODELS = listOf(
+    AiModel("Zen 2.8", "Базовая модель для быстрых ответов", false),
+    AiModel("Luna 3.4", "Для общения и простых задач", false),
+    AiModel("Aero 4", "Более сложные задачи и discover", true),
+    AiModel("Aqua 4", "Умнее и глубже", true),
+    AiModel("Daydream 4.5", "Для кодинга и сложных задач", true),
+    AiModel("Feverdream", "4.5 flagship — для самых сложных задач", true)
+)
+
+private class Plan(val name: String, val price: String, val perks: List<String>)
+
+private val PLANS = listOf(
+    Plan("LucidLive Pro", "\$20", listOf("Aero 4 и Aqua 4", "Больше сообщений в день", "Приоритетные ответы")),
+    Plan("LucidLive Ultra", "\$50", listOf("Всё из Pro", "Daydream 4.5 для кода", "Увеличенные лимиты")),
+    Plan("LucidLive Ultra 2x", "\$100", listOf("Всё из Ultra", "Лимиты ×2", "Ранний доступ к новому")),
+    Plan("LucidLive Delirium", "\$200", listOf("Feverdream 4.5", "Почти без ограничений", "Приоритетная поддержка")),
+    Plan("LucidLive Hyperdream", "\$1000", listOf("Все модели без лимитов", "Максимальный приоритет", "Личный менеджер"))
+)
+
+// ════════════════════════════════════════════════════════════════════
+//  LIQUID GLASS
+// ════════════════════════════════════════════════════════════════════
+
+/** Слой с уже размытым содержимым экрана; панели рисуют из него «стекло». null — блюр выключен. */
+private val LocalGlassBlur = staticCompositionLocalOf<GraphicsLayer?> { null }
+
+/**
+ * Жидкое стекло.
+ *  fx = false  → плотная панель (лёгкий режим);
+ *  fx = true, блюр есть → реальное размытие фона за панелью + стеклянная подсветка;
+ *  fx = true, блюра нет → просто прозрачность.
+ */
+private fun Modifier.glass(shape: Shape, dark: Boolean, fx: Boolean, strong: Boolean = false): Modifier = composed {
+    val blur = LocalGlassBlur.current
     if (!fx) {
-        return this.clip(shape)
+        Modifier.clip(shape)
             .background(if (dark) Color(0xFF14293A) else Color.White)
             .border(0.75.dp, if (dark) Color(0x33FFFFFF) else Color(0x220D2236), shape)
-    }
-    val fill = if (dark) listOf(Color(0x3DFFFFFF), Color(0x14BFE9FF)) else listOf(Color(0xCCFFFFFF), Color(0x80E6F5FF))
-    val edge = if (dark) listOf(Color(0x80FFFFFF), Color(0x1AFFFFFF), Color(0x5C6FFFE0)) else listOf(Color(0xFFFFFFFF), Color(0x99BFE6FF), Color(0xCC9FF0DB))
-    val sheen = if (dark) 0.10f else 0.50f
-    return this.clip(shape)
-        .background(Brush.verticalGradient(fill))
-        .drawBehind {
-            drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = sheen), Color.Transparent), endY = size.height * 0.55f))
+    } else {
+        var pos by remember { mutableStateOf(Offset.Zero) }
+        var m: Modifier = Modifier.clip(shape)
+        if (blur != null) {
+            m = m.onGloballyPositioned { pos = it.positionInRoot() }
+                .drawBehind { translate(-pos.x, -pos.y) { drawLayer(blur) } }
         }
-        .border(1.dp, Brush.linearGradient(edge), shape)
+        val fill = when {
+            strong && dark -> listOf(Color(0xE6122A3E), Color(0xE60B1F30))
+            strong -> listOf(Color(0xE6FFFFFF), Color(0xCCF2FAFF))
+            dark && blur != null -> listOf(Color(0x33FFFFFF), Color(0x12BFE9FF))
+            dark -> listOf(Color(0x3DFFFFFF), Color(0x14BFE9FF))
+            blur != null -> listOf(Color(0x80FFFFFF), Color(0x40E8F6FF))
+            else -> listOf(Color(0xCCFFFFFF), Color(0x80E6F5FF))
+        }
+        val edge = if (dark) listOf(Color(0x80FFFFFF), Color(0x1AFFFFFF), Color(0x5C6FFFE0))
+        else listOf(Color(0xFFFFFFFF), Color(0x99BFE6FF), Color(0xCC9FF0DB))
+        val sheen = if (dark) 0.10f else 0.45f
+        m.background(Brush.verticalGradient(fill))
+            .drawBehind {
+                drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = sheen), Color.Transparent), endY = size.height * 0.55f))
+            }
+            .border(1.dp, Brush.linearGradient(edge), shape)
+    }
 }
 
-/** Мягкое «пятно» света эллиптической формы. */
 private fun DrawScope.softBlob(c: Color, cx: Float, cy: Float, rx: Float, ry: Float, alpha: Float) {
     withTransform({ translate(cx, cy); scale(1f, ry / rx, Offset.Zero) }) {
         drawCircle(
@@ -140,10 +190,7 @@ private fun DrawScope.softBlob(c: Color, cx: Float, cy: Float, rx: Float, ry: Fl
     }
 }
 
-/**
- * Переливающийся mesh-градиент без границ: цветные пятна плавно проявляются из фона
- * и затухают к краям (рисуются за пределами пузыря, без clip).
- */
+/** Переливающийся mesh-градиент без границ: проявляется из фона и затухает к краям. */
 private fun DrawScope.drawGlow(phase: Float, dark: Boolean, strength: Float) {
     if (strength <= 0.01f) return
     val w = size.width
@@ -153,8 +200,8 @@ private fun DrawScope.drawGlow(phase: Float, dark: Boolean, strength: Float) {
     val rx = w * 0.62f + 28.dp.toPx()
     val ry = h * 0.75f + 24.dp.toPx()
     fun blob(c: Color, bx: Float, by: Float, k: Float, sp: Int) {
-        val cx = w * (bx + 0.28f * sin(phase * tau * sp + k))
-        val cy = h * (by + 0.30f * cos(phase * tau * sp + k * 1.3f))
+        val cx = w * (bx + 0.28f * kotlin.math.sin(phase * tau * sp + k))
+        val cy = h * (by + 0.30f * kotlin.math.cos(phase * tau * sp + k * 1.3f))
         softBlob(c, cx, cy, rx, ry, a)
     }
     blob(Pal.Sky, 0.15f, 0.30f, 0f, 2)
@@ -177,6 +224,10 @@ private fun DreamBackground(dark: Boolean, fx: Boolean) {
         }
     )
 }
+
+// ════════════════════════════════════════════════════════════════════
+//  МЕЛКИЕ ЭЛЕМЕНТЫ
+// ════════════════════════════════════════════════════════════════════
 
 @Composable
 private fun TypingDots(color: Color, fx: Boolean) {
@@ -239,26 +290,19 @@ private fun GlassIconButton(icon: ImageVector, desc: String, dark: Boolean, fx: 
     ) { Icon(icon, desc, tint = tint, modifier = Modifier.size(22.dp)) }
 }
 
+/** Плашка «LucidLive  Zen 2.8 ⌄» — по нажатию открывает выбор модели. */
 @Composable
-private fun StatusDot(active: Boolean, fx: Boolean) {
-    val a: State<Float> = if (fx && active) rememberInfiniteTransition(label = "dot")
-        .animateFloat(0.35f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "pulse")
-    else remember { mutableStateOf(1f) }
-    Box(Modifier.size(8.dp).graphicsLayer { alpha = a.value }.background(if (active) Pal.Sky else Pal.Mint, CircleShape))
-}
-
-@Composable
-private fun TitlePill(title: String, typing: Boolean, dark: Boolean, fx: Boolean, fg: Color, sub: Color) {
+private fun TitlePill(title: String, model: String, open: Boolean, dark: Boolean, fx: Boolean, fg: Color, sub: Color, onClick: () -> Unit) {
+    val rot by animateFloatAsState(if (open) 180f else 0f, tween(if (fx) 250 else 0), label = "arrow")
     Row(
-        Modifier.glass(RoundedCornerShape(50), dark, fx).padding(horizontal = 16.dp, vertical = 9.dp),
+        Modifier.glass(RoundedCornerShape(50), dark, fx).clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        StatusDot(typing, fx)
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
-        if (fx) Crossfade(typing, animationSpec = tween(250), label = "status") { t ->
-            Text(if (t) "печатает…" else "offline", style = MaterialTheme.typography.labelSmall, color = sub)
-        } else Text(if (typing) "печатает…" else "offline", style = MaterialTheme.typography.labelSmall, color = sub)
+        Text(model, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Normal, color = sub.copy(alpha = 0.85f), maxLines = 1)
+        Icon(Icons.Rounded.KeyboardArrowDown, "Выбрать модель", tint = sub, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = rot })
     }
 }
 
@@ -268,6 +312,17 @@ private fun GlassChip(text: String, dark: Boolean, fx: Boolean, fg: Color, onCli
         text, color = fg, style = MaterialTheme.typography.labelMedium, maxLines = 1,
         modifier = Modifier.glass(RoundedCornerShape(50), dark, fx).clickable(onClick = onClick).padding(horizontal = 13.dp, vertical = 7.dp)
     )
+}
+
+@Composable
+private fun GradientButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(50))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF3AA0F5), Color(0xFF2FD3B2))))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -324,6 +379,67 @@ private fun MessageBubble(
 }
 
 // ════════════════════════════════════════════════════════════════════
+//  ВЫБОР МОДЕЛИ И ПЛАНЫ
+// ════════════════════════════════════════════════════════════════════
+
+@Composable
+private fun ModelPickerCard(selected: String, dark: Boolean, fx: Boolean, fg: Color, sub: Color, onSelect: (AiModel) -> Unit) {
+    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp), dark, fx, strong = true).padding(10.dp)) {
+        Text("Выбор модели", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = fg, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+        MODELS.forEach { m ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { onSelect(m) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f).graphicsLayer { alpha = if (m.locked) 0.8f else 1f }) {
+                    Text(m.name, style = MaterialTheme.typography.titleSmall, color = fg)
+                    Text(m.desc, style = MaterialTheme.typography.bodySmall, color = sub)
+                }
+                when {
+                    m.locked -> Icon(Icons.Rounded.Lock, "Недоступно", tint = sub, modifier = Modifier.size(20.dp))
+                    m.name == selected -> Icon(Icons.Rounded.Check, "Выбрано", tint = Pal.Mint, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlansSheet(dark: Boolean, fx: Boolean, fg: Color, sub: Color, onClose: () -> Unit, onPick: (Plan) -> Unit) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(14.dp)
+            .glass(RoundedCornerShape(30.dp), dark, fx, strong = true).padding(16.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text("Планы LucidLive", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = fg)
+                Text("Откройте новые модели. Демо: оплата не подключена.", style = MaterialTheme.typography.bodySmall, color = sub)
+            }
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Закрыть", tint = fg) }
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PLANS.forEach { p ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                        .background(if (dark) Color(0x1FFFFFFF) else Color(0x99FFFFFF))
+                        .padding(14.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = fg, modifier = Modifier.weight(1f))
+                        Text(p.price + " / мес", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Pal.Sky)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    p.perks.forEach { Text("•  $it", style = MaterialTheme.typography.bodySmall, color = sub) }
+                    Spacer(Modifier.height(10.dp))
+                    GradientButton("Выбрать", Modifier.align(Alignment.End)) { onPick(p) }
+                }
+            }
+        }
+    }
+}
+
+// ════════════════════════════════════════════════════════════════════
 //  ACTIVITY
 // ════════════════════════════════════════════════════════════════════
 
@@ -335,6 +451,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var isDark by remember { mutableStateOf(storage.isDark) }
             var fx by remember { mutableStateOf(storage.fxEnabled) }
+            var blur by remember { mutableStateOf(storage.blurEnabled) }
 
             DisposableEffect(isDark) {
                 val clear = android.graphics.Color.TRANSPARENT
@@ -363,7 +480,9 @@ class MainActivity : ComponentActivity() {
                     isDark = isDark,
                     onThemeChange = { isDark = it; storage.isDark = it },
                     fx = fx,
-                    onFxChange = { fx = it; storage.fxEnabled = it }
+                    onFxChange = { fx = it; storage.fxEnabled = it },
+                    blur = blur,
+                    onBlurChange = { blur = it; storage.blurEnabled = it }
                 )
             }
         }
@@ -380,7 +499,9 @@ fun LucidApp(
     isDark: Boolean,
     onThemeChange: (Boolean) -> Unit,
     fx: Boolean,
-    onFxChange: (Boolean) -> Unit
+    onFxChange: (Boolean) -> Unit,
+    blur: Boolean,
+    onBlurChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -394,7 +515,13 @@ fun LucidApp(
     val fg = if (isDark) Pal.DarkText else Pal.LightText
     val sub = if (isDark) Pal.DarkSub else Pal.LightSub
 
-    // общая фаза mesh-анимации (быстрый перелив); в лёгком режиме — статична
+    // настоящий блюр — только Android 12+ и только если включён
+    val blurOn = fx && blur && Build.VERSION.SDK_INT >= 31
+    val sourceLayer = rememberGraphicsLayer()
+    val blurLayer = rememberGraphicsLayer()
+    val blurPx = with(density) { 22.dp.toPx() }
+    SideEffect { if (blurOn) blurLayer.renderEffect = BlurEffect(blurPx, blurPx) }
+
     val phase: State<Float> = if (fx) rememberInfiniteTransition(label = "mesh")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "phase")
     else remember { mutableStateOf(0f) }
@@ -406,6 +533,9 @@ fun LucidApp(
     }
     var currentId by remember { mutableStateOf(sessions.first().id) }
     var inSettings by remember { mutableStateOf(false) }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var plansOpen by remember { mutableStateOf(false) }
+    var model by remember { mutableStateOf(storage.model) }
     var input by remember { mutableStateOf("") }
     var typing by remember { mutableStateOf(false) }
     var userName by remember { mutableStateOf(storage.userName) }
@@ -429,6 +559,8 @@ fun LucidApp(
     }
 
     BackHandler(enabled = inSettings) { inSettings = false }
+    BackHandler(enabled = pickerOpen) { pickerOpen = false }
+    BackHandler(enabled = plansOpen) { plansOpen = false }
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
 
     fun append(id: String, msg: ChatMessage) {
@@ -457,172 +589,221 @@ fun LucidApp(
         }
     }
 
+    val sourceMod = if (blurOn) Modifier.drawWithContent {
+        sourceLayer.record { this@drawWithContent.drawContent() }
+        drawLayer(sourceLayer)
+        blurLayer.record { drawLayer(sourceLayer) }
+    } else Modifier
+
     Box(Modifier.fillMaxSize()) {
         DreamBackground(isDark, fx)
 
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            scrimColor = Color(0x33081A2B),
-            drawerContent = {
-                ModalDrawerSheet(
-                    drawerContainerColor = if (isDark) Color(0xF00B1F30) else Color(0xF5F2FAFF),
-                    drawerContentColor = fg,
-                    drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
-                ) {
-                    Spacer(Modifier.height(14.dp))
-                    Text("История чатов", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = fg, modifier = Modifier.padding(horizontal = 20.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            val s = newSession("Новый чат с $name.")
-                            sessions.add(0, s)
-                            currentId = s.id
-                            scope.launch { drawerState.close() }
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        CompositionLocalProvider(LocalGlassBlur provides (if (blurOn) blurLayer else null)) {
+
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                scrimColor = Color(0x33081A2B),
+                drawerContent = {
+                    ModalDrawerSheet(
+                        drawerContainerColor = if (isDark) Color(0xF00B1F30) else Color(0xF5F2FAFF),
+                        drawerContentColor = fg,
+                        drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
                     ) {
-                        Icon(Icons.Rounded.AddComment, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Новый чат")
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider(color = fg.copy(alpha = 0.12f))
-
-                    LazyColumn(Modifier.weight(1f)) {
-                        items(sessions, key = { it.id }) { s ->
-                            NavigationDrawerItem(
-                                label = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fg) },
-                                selected = s.id == current.id,
-                                onClick = { currentId = s.id; scope.launch { drawerState.close() } },
-                                shape = RoundedCornerShape(16.dp),
-                                colors = NavigationDrawerItemDefaults.colors(
-                                    selectedContainerColor = Pal.Sky.copy(alpha = 0.20f),
-                                    unselectedContainerColor = Color.Transparent
-                                ),
-                                badge = {
-                                    if (sessions.size > 1) IconButton(
-                                        onClick = {
-                                            val wasCurrent = s.id == currentId
-                                            sessions.remove(s)
-                                            ctxs.remove(s.id)
-                                            if (wasCurrent) currentId = sessions.first().id
-                                        },
-                                        modifier = Modifier.size(26.dp)
-                                    ) { Icon(Icons.Rounded.DeleteOutline, "Удалить", tint = sub, modifier = Modifier.size(18.dp)) }
-                                },
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                            )
+                        Spacer(Modifier.height(14.dp))
+                        Text("История чатов", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = fg, modifier = Modifier.padding(horizontal = 20.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                val s = newSession("Новый чат с $name.")
+                                sessions.add(0, s)
+                                currentId = s.id
+                                scope.launch { drawerState.close() }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        ) {
+                            Icon(Icons.Rounded.AddComment, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Новый чат")
                         }
-                    }
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = fg.copy(alpha = 0.12f))
 
-                    HorizontalDivider(color = fg.copy(alpha = 0.12f))
-                    NavigationDrawerItem(
-                        icon = { Icon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(20.dp)) },
-                        label = { Text("Настройки", color = fg) },
-                        selected = false,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-                        onClick = { scope.launch { drawerState.close() }; inSettings = true },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                    Spacer(Modifier.navigationBarsPadding())
-                }
-            }
-        ) {
-            Box(Modifier.fillMaxSize().imePadding()) {
-
-                // сообщения скроллятся под плавающими панелями
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 68.dp, bottom = bottomH + 8.dp)
-                ) {
-                    items(current.messages, key = { it.id }) { m ->
-                        MessageBubble(
-                            m = m, dark = isDark, fx = fx, fg = fg, sub = sub,
-                            time = remember(m.timestamp) { timeFmt.format(Date(m.timestamp)) },
-                            phase = phase,
-                            onCopy = {
-                                clipboard.setText(AnnotatedString(m.text))
-                                Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
+                        LazyColumn(Modifier.weight(1f)) {
+                            items(sessions, key = { it.id }) { s ->
+                                NavigationDrawerItem(
+                                    label = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fg) },
+                                    selected = s.id == current.id,
+                                    onClick = { currentId = s.id; scope.launch { drawerState.close() } },
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = NavigationDrawerItemDefaults.colors(
+                                        selectedContainerColor = Pal.Sky.copy(alpha = 0.20f),
+                                        unselectedContainerColor = Color.Transparent
+                                    ),
+                                    badge = {
+                                        if (sessions.size > 1) IconButton(
+                                            onClick = {
+                                                val wasCurrent = s.id == currentId
+                                                sessions.remove(s)
+                                                ctxs.remove(s.id)
+                                                if (wasCurrent) currentId = sessions.first().id
+                                            },
+                                            modifier = Modifier.size(26.dp)
+                                        ) { Icon(Icons.Rounded.DeleteOutline, "Удалить", tint = sub, modifier = Modifier.size(18.dp)) }
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                                )
                             }
+                        }
+
+                        HorizontalDivider(color = fg.copy(alpha = 0.12f))
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Rounded.Tune, null, tint = fg, modifier = Modifier.size(20.dp)) },
+                            label = { Text("Настройки", color = fg) },
+                            selected = false,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
+                            onClick = { scope.launch { drawerState.close() }; inSettings = true },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
+                        Spacer(Modifier.navigationBarsPadding())
                     }
-                    if (typing) item(key = "typing") {
-                        Row(Modifier.fillMaxWidth()) {
-                            val box = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                            Box(
-                                (if (fx) Modifier.drawBehind { drawGlow(phase.value, isDark, 1f) }
-                                else Modifier.clip(BubbleShape).background(if (isDark) Color(0xFF16303F) else Color(0xFFE3F3FF))).then(box)
-                            ) { TypingDots(sub, fx) }
+                }
+            ) {
+                Box(Modifier.fillMaxSize().imePadding()) {
+
+                    // источник для блюра: фон + сообщения (панели в него не входят)
+                    Box(Modifier.fillMaxSize().then(sourceMod)) {
+                        DreamBackground(isDark, fx)
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 68.dp, bottom = bottomH + 8.dp)
+                        ) {
+                            items(current.messages, key = { it.id }) { m ->
+                                MessageBubble(
+                                    m = m, dark = isDark, fx = fx, fg = fg, sub = sub,
+                                    time = remember(m.timestamp) { timeFmt.format(Date(m.timestamp)) },
+                                    phase = phase,
+                                    onCopy = {
+                                        clipboard.setText(AnnotatedString(m.text))
+                                        Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                            if (typing) item(key = "typing") {
+                                Row(Modifier.fillMaxWidth()) {
+                                    val pad = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                    Box(
+                                        (if (fx) Modifier.drawBehind { drawGlow(phase.value, isDark, 1f) }
+                                        else Modifier.clip(BubbleShape).background(if (isDark) Color(0xFF16303F) else Color(0xFFE3F3FF))).then(pad)
+                                    ) { TypingDots(sub, fx) }
+                                }
+                            }
                         }
                     }
-                }
 
-                // плавающая верхняя панель
-                Row(
-                    Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GlassIconButton(Icons.Rounded.MenuOpen, "Меню", isDark, fx, fg) { scope.launch { drawerState.open() } }
-                    TitlePill(name, typing, isDark, fx, fg, sub)
-                    GlassIconButton(Icons.Rounded.Tune, "Настройки", isDark, fx, fg) { inSettings = true }
-                }
+                    // верхняя плавающая панель
+                    Row(
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlassIconButton(Icons.Rounded.MenuOpen, "Меню", isDark, fx, fg) { scope.launch { drawerState.open() } }
+                        TitlePill(name, model, pickerOpen, isDark, fx, fg, sub) { pickerOpen = !pickerOpen }
+                        GlassIconButton(Icons.Rounded.Tune, "Настройки", isDark, fx, fg) { inSettings = true }
+                    }
 
-                // плавающая нижняя панель
-                Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
-                        .onSizeChanged { bottomH = with(density) { it.height.toDp() } }
-                        .padding(bottom = 8.dp)
-                ) {
-                    if (fx) Crossfade(chips, animationSpec = tween(280), label = "chips") { c ->
-                        LazyRow(
+                    // нижняя плавающая панель
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
+                            .onSizeChanged { bottomH = with(density) { it.height.toDp() } }
+                            .padding(bottom = 8.dp)
+                    ) {
+                        if (fx) Crossfade(chips, animationSpec = tween(280), label = "chips") { c ->
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            ) { items(c) { t -> GlassChip(t, isDark, fx, fg) { send(t) } } }
+                        } else LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                        ) { items(c) { t -> GlassChip(t, isDark, fx, fg) { send(t) } } }
-                    } else LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                    ) { items(chips) { t -> GlassChip(t, isDark, fx, fg) { send(t) } } }
+                        ) { items(chips) { t -> GlassChip(t, isDark, fx, fg) { send(t) } } }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .glass(RoundedCornerShape(50), isDark, fx)
-                            .padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BasicTextField(
-                            value = input,
-                            onValueChange = { input = it },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = fg, lineHeight = 18.sp),
-                            cursorBrush = SolidColor(Pal.Mint),
-                            maxLines = 3,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { send(input) }),
-                            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
-                            decorationBox = { innerField ->
-                                Box(contentAlignment = Alignment.CenterStart) {
-                                    if (input.isEmpty()) Text("Напиши что-нибудь…", style = MaterialTheme.typography.bodyMedium, color = sub)
-                                    innerField()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .glass(RoundedCornerShape(50), isDark, fx)
+                                .padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BasicTextField(
+                                value = input,
+                                onValueChange = { input = it },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = fg, lineHeight = 18.sp),
+                                cursorBrush = SolidColor(Pal.Mint),
+                                maxLines = 3,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { send(input) }),
+                                modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                                decorationBox = { innerField ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (input.isEmpty()) Text("Напиши что-нибудь…", style = MaterialTheme.typography.bodyMedium, color = sub)
+                                        innerField()
+                                    }
                                 }
-                            }
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        SendButton(enabled = input.isNotBlank() && !typing, fx = fx) { send(input) }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            SendButton(enabled = input.isNotBlank() && !typing, fx = fx) { send(input) }
+                        }
+                    }
+                }
+            }
+
+            // ── выбор модели
+            AnimatedVisibility(
+                visible = pickerOpen,
+                enter = if (fx) fadeIn(tween(200)) else EnterTransition.None,
+                exit = if (fx) fadeOut(tween(160)) else ExitTransition.None
+            ) {
+                Box(
+                    Modifier.fillMaxSize().background(Color(0x33000000))
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { pickerOpen = false }
+                )
+            }
+            AnimatedVisibility(
+                visible = pickerOpen,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 64.dp).padding(horizontal = 16.dp),
+                enter = if (fx) fadeIn(tween(220)) + scaleIn(tween(260), initialScale = 0.9f, transformOrigin = TransformOrigin(0.5f, 0f)) else EnterTransition.None,
+                exit = if (fx) fadeOut(tween(160)) + scaleOut(tween(180), targetScale = 0.95f, transformOrigin = TransformOrigin(0.5f, 0f)) else ExitTransition.None
+            ) {
+                ModelPickerCard(model, isDark, fx, fg, sub) { m ->
+                    pickerOpen = false
+                    if (m.locked) plansOpen = true
+                    else { model = m.name; storage.model = m.name }
+                }
+            }
+
+            // ── фейковое меню покупки планов
+            AnimatedVisibility(
+                visible = plansOpen,
+                enter = if (fx) fadeIn(tween(240)) + scaleIn(tween(280), initialScale = 0.94f) else EnterTransition.None,
+                exit = if (fx) fadeOut(tween(180)) + scaleOut(tween(200), targetScale = 0.96f) else ExitTransition.None
+            ) {
+                Box(Modifier.fillMaxSize().background(Color(0x40000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }) {
+                    PlansSheet(isDark, fx, fg, sub, onClose = { plansOpen = false }) { p ->
+                        Toast.makeText(context, "Демо: оплата ${p.name} не подключена", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
         }
 
-        // настройки поверх чата (плавный выезд)
+        // ── настройки поверх чата (без блюра: под ними нечего размывать)
         AnimatedVisibility(
             visible = inSettings,
             enter = if (fx) fadeIn(tween(220)) + slideInHorizontally(tween(280)) { it / 5 } else EnterTransition.None,
@@ -635,6 +816,7 @@ fun LucidApp(
                     onUserNameChange = { userName = it.ifBlank { null }; storage.userName = it.ifBlank { null } },
                     isDark = isDark, onThemeChange = onThemeChange,
                     fx = fx, onFxChange = onFxChange,
+                    blur = blur, onBlurChange = onBlurChange,
                     onClear = {
                         sessions.clear()
                         val s = newSession("История очищена.")
@@ -649,6 +831,10 @@ fun LucidApp(
     }
 }
 
+// ════════════════════════════════════════════════════════════════════
+//  НАСТРОЙКИ
+// ════════════════════════════════════════════════════════════════════
+
 @Composable
 private fun glassFieldColors(fg: Color, sub: Color): TextFieldColors = TextFieldDefaults.colors(
     focusedTextColor = fg, unfocusedTextColor = fg,
@@ -659,10 +845,14 @@ private fun glassFieldColors(fg: Color, sub: Color): TextFieldColors = TextField
 )
 
 @Composable
-private fun SettingSwitchRow(title: String, subtitle: String, checked: Boolean, dark: Boolean, fx: Boolean, fg: Color, sub: Color, onChange: (Boolean) -> Unit) {
+private fun SettingSwitchRow(
+    title: String, subtitle: String, checked: Boolean, dark: Boolean, fx: Boolean, fg: Color, sub: Color,
+    enabled: Boolean = true, onChange: (Boolean) -> Unit
+) {
     Row(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp), dark, fx)
-            .clickable { onChange(!checked) }
+        Modifier.fillMaxWidth().graphicsLayer { alpha = if (enabled) 1f else 0.5f }
+            .glass(RoundedCornerShape(24.dp), dark, fx)
+            .clickable(enabled = enabled) { onChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -671,7 +861,7 @@ private fun SettingSwitchRow(title: String, subtitle: String, checked: Boolean, 
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = fg)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = sub)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
@@ -683,6 +873,8 @@ private fun SettingsView(
     onThemeChange: (Boolean) -> Unit,
     fx: Boolean,
     onFxChange: (Boolean) -> Unit,
+    blur: Boolean,
+    onBlurChange: (Boolean) -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -690,6 +882,7 @@ private fun SettingsView(
     var confirm by remember { mutableStateOf(false) }
     val fg = if (isDark) Pal.DarkText else Pal.LightText
     val sub = if (isDark) Pal.DarkSub else Pal.LightSub
+    val blurSupported = Build.VERSION.SDK_INT >= 31
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -703,7 +896,7 @@ private fun SettingsView(
             }
         }
         Column(
-            Modifier.fillMaxSize().padding(14.dp).navigationBarsPadding(),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp), isDark, fx).padding(16.dp)) {
@@ -720,9 +913,15 @@ private fun SettingsView(
             }
             SettingSwitchRow(
                 "Прозрачность и анимации", "Отключи на слабом телефоне: интерфейс станет плотным, без переливов и анимаций — работает быстрее",
-                fx, isDark, fx, fg, sub, onFxChange
+                fx, isDark, fx, fg, sub, onChange = onFxChange
             )
-            SettingSwitchRow("Тёмная тема", "Тёмный фон и стекло", isDark, isDark, fx, fg, sub, onThemeChange)
+            SettingSwitchRow(
+                "Размытие (blur)",
+                if (blurSupported) "Настоящее liquid glass: размывает всё за панелями. Отключи, чтобы оставить только прозрачность"
+                else "Недоступно: нужен Android 12 или новее",
+                blur && blurSupported, isDark, fx, fg, sub, enabled = fx && blurSupported, onChange = onBlurChange
+            )
+            SettingSwitchRow("Тёмная тема", "Тёмный фон и стекло", isDark, isDark, fx, fg, sub, onChange = onThemeChange)
             Button(
                 onClick = { confirm = true },
                 shape = RoundedCornerShape(20.dp),
