@@ -42,6 +42,15 @@ class LucidStorage(context: Context) {
         get() = prefs.getBoolean("fx_enabled", true)
         set(value) = prefs.edit().putBoolean("fx_enabled", value).apply()
 
+    /** true — настоящее размытие фона за панелями (liquid glass); false — только прозрачность */
+    var blurEnabled: Boolean
+        get() = prefs.getBoolean("blur_enabled", true)
+        set(value) = prefs.edit().putBoolean("blur_enabled", value).apply()
+
+    var model: String
+        get() = prefs.getString("model", "Zen 2.8") ?: "Zen 2.8"
+        set(value) = prefs.edit().putString("model", value).apply()
+
     fun saveSessions(sessions: List<ChatSession>) {
         val arr = JSONArray()
         for (s in sessions) {
