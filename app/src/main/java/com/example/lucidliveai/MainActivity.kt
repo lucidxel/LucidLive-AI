@@ -118,22 +118,21 @@ private val BubbleShape = RoundedCornerShape(20.dp)
 private class AiModel(val name: String, val desc: String, val locked: Boolean)
 
 private val MODELS = listOf(
-    AiModel("Zen 2.8", "Базовая модель для быстрых ответов", false),
-    AiModel("Luna 3.4", "Для общения и простых задач", false),
-    AiModel("Aero 4", "Более сложные задачи и discover", true),
-    AiModel("Aqua 4", "Умнее и глубже", true),
-    AiModel("Daydream 4.5", "Для кодинга и сложных задач", true),
-    AiModel("Feverdream", "4.5 flagship — для самых сложных задач", true)
+    AiModel("Luna 3.4", "Talk.", false),
+    AiModel("Aero 4", "Smart.", true),
+    AiModel("Aqua 4", "Deep.", true),
+    AiModel("Daydream 4.5", "Code.", true),
+    AiModel("Feverdream 4.5", "Discover.", true)
 )
 
 private class Plan(val name: String, val price: String, val perks: List<String>)
 
 private val PLANS = listOf(
-    Plan("LucidLive Pro", "\$20", listOf("Aero 4 и Aqua 4", "Больше сообщений в день", "Приоритетные ответы")),
-    Plan("LucidLive Ultra", "\$50", listOf("Всё из Pro", "Daydream 4.5 для кода", "Увеличенные лимиты")),
+    Plan("LucidLive Pro", "\$20", listOf("Больше сообщений в день", "Приоритетные ответы")),
+    Plan("LucidLive Ultra", "\$50", listOf("Всё из Pro", "Увеличенные лимиты")),
     Plan("LucidLive Ultra 2x", "\$100", listOf("Всё из Ultra", "Лимиты ×2", "Ранний доступ к новому")),
-    Plan("LucidLive Delirium", "\$200", listOf("Feverdream 4.5", "Почти без ограничений", "Приоритетная поддержка")),
-    Plan("LucidLive Hyperdream", "\$1000", listOf("Все модели без лимитов", "Максимальный приоритет", "Личный менеджер"))
+    Plan("LucidLive Delirium", "\$200", listOf("Почти без ограничений", "Приоритетная поддержка")),
+    Plan("LucidLive Hyperdream", "\$1000", listOf("Все модели без лимитов", "Максимальный приоритет"))
 )
 
 // ════════════════════════════════════════════════════════════════════
